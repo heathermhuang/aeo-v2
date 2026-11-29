@@ -20,3 +20,29 @@ do not add required Worker variables to Node's application environment.
 Retain the old Worker/custom-domain attachment. The production gateway is an additional
 route; deleting that exact route restores the original custom-domain Worker. Record the
 route identity and verify the fallback in the release record before root replacement.
+
+## Public agent readiness
+
+Set `AEO_AGENT_READINESS=true` in the edge deployment that serves AEO.io.
+The production mode and existing hostname and preview gates still apply.
+The edge owns public readiness resources, including the sitemap, Markdown
+representation, API and agent catalogs, and the checker at `/agent-readiness`.
+The CSP permits its same-origin WebMCP registration script. The public routes
+offer one operation, a readiness scan of a credential-free public HTTPS URL.
+
+The checker sends the requested URL to Cloudflare Agent Readiness and shows
+its observed level, scored check coverage, and protocol-specific guidance.
+Limited requests share the existing Worker’s approximate rate limit per
+Cloudflare location. The Worker discards the provider’s raw probe payloads
+before responding. The checker compares repeat scans of the same URL inside
+the browser session.
+
+Before deploying, capture the active edge version, variables, binding names,
+and route pattern. Preserve the origin, legacy binding, and existing secrets.
+Keep the previous edge version available for rollback. This release requires
+no origin deployment or database migration.
+
+After deployment, run the official scanner against `https://aeo.io`. Verify
+the actual Level and scored checks. Exercise a scan through the web form and
+through the public REST, MCP, and A2A interfaces. Confirm the ordinary homepage
+and health still respond and that cross-origin private requests are rejected.
