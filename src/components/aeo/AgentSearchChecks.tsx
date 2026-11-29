@@ -90,6 +90,7 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [reviewNotice, setReviewNotice] = useState('');
   const [draft, setDraft] = useState<StartDraft>();
   const [view, setView] = useState<'baseline' | 'recheck'>();
   const [dirty, setDirty] = useState(false);
@@ -162,6 +163,7 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
     setBusy(true);
     setError('');
     setNotice('');
+    setReviewNotice('');
     try {
       await work();
     } catch (err) {
@@ -370,6 +372,9 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
                 </select>
               </label>
             )}
+            {allowanceText && overview.canCollect && !view && (
+              <p className={styles.searchAllowance}>{allowanceText}</p>
+            )}
             {overview.canManage && overview.canCollect && (
               <details
                 className={styles.searchDnsEditor}
@@ -432,9 +437,6 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
           </div>
         )}
 
-        {allowanceText && overview?.canCollect && !view && (
-          <p className={styles.searchAllowance}>{allowanceText}</p>
-        )}
         {view && (
           <div className={styles.searchEditor} onChangeCapture={() => setDirty(true)}>
             <div className={styles.searchEditorHeading}>
@@ -500,9 +502,9 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
             className={styles.searchReport}
             aria-label={run.baselineId ? 'Recheck report' : 'Baseline report'}
           >
-            {total > 0 && (
+            {(total > 1 || pending > 0 || unavailable > 0 || nextReview || reviewNotice) && (
               <div className={styles.searchReportTools}>
-                <div>
+                <div className={styles.searchReviewStatus}>
                   {pending > 0 ? (
                     <p>
                       {total - pending} of {total} {total === 1 ? 'question' : 'questions'}{' '}
@@ -519,6 +521,7 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
                       reviewable evidence
                     </p>
                   )}
+                  {reviewNotice && <span role="status">{reviewNotice}</span>}
                 </div>
                 {run.receipts.length > 1 && (
                   <label className={styles.searchHistory}>
@@ -615,7 +618,9 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
                           if (!mounted.current) return;
                           const next = saved.receipts.find(r => reviewable(r) && !r.review);
                           setRun(saved);
-                          setNotice(next ? 'Review saved. Next question ready.' : 'Review saved.');
+                          setReviewNotice(
+                            next ? 'Review saved. Next question ready.' : 'Review saved.',
+                          );
                           setReviewFocus({
                             position: next?.position ?? receipt.position,
                             open: Boolean(next),

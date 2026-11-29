@@ -1362,7 +1362,7 @@
 }
 .searchToolbar {
   display: flex;
-  align-items: start;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px 24px;
@@ -1785,4 +1785,15 @@
   .searchReviewLayout:has(.searchReviewSources) {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.searchReviewStatus {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+.searchReviewStatus [role="status"] {
+  color: var(--search-green);
+  font-weight: 600;
 }
