@@ -144,7 +144,8 @@ test('searches the public corpus and ranks a matching public source without expo
  assert.equal(result.headers.get('cache-control'),'no-store');
  const text=await result.text();
  assert.match(text,/^# Search results for: "How do I publish a sitemap\?"/);
- assert.match(text,/^## https:\/\/aeo.io\/agent-readiness \(score: /m);
+ const firstResult = text.split('\n').find(line => line.startsWith('## https://'));
+ assert.match(firstResult,/^## https:\/\/aeo.io\/agent-readiness \(score: /);
  assert.match(text,/Serve a sitemap of canonical public URLs/);
  assert.ok(!text.includes('https://aeo.io/api/aeo/'));
  assert.ok((text.match(/^## https:\/\/aeo.io\//gm)??[]).length<=3);

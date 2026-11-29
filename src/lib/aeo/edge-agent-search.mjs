@@ -87,7 +87,8 @@ export function indexPublicDocuments(documents) {
     markdown.trim().split(/\n(?=#{1,3} )/).map(section => {
       const text = section.trim();
       const heading = text.match(/^#{1,3} ([^\n]+)/)?.[1] ?? '';
-      return { path, text, words: terms(text), headingWords: terms(heading) };
+      const prose = text.replace(/^\x60{3}[^\n]*\n[\s\S]*?^\x60{3}[^\n]*(?:\n|$)/gm, '');
+      return { path, text, words: terms(prose), headingWords: terms(heading) };
     })
   );
 }
