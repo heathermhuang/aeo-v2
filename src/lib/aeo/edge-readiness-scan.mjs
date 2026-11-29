@@ -136,7 +136,8 @@ export async function scanReadiness(input, request, env, fetcher = fetch) {
   }
   try {
     const response = await fetcher(SCANNER, {
-      method: 'POST', redirect: 'error',
+      // Workers supports manual redirects. A non-2xx response is rejected below.
+      method: 'POST', redirect: 'manual',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ url: url.href }),
       signal: AbortSignal.timeout(35000),
