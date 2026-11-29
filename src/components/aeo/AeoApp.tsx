@@ -34,7 +34,10 @@ async function api(path: string, options: RequestInit = {}) {
     cache: 'no-store',
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Unable to complete this request.');
+  if (!response.ok)
+    throw Object.assign(new Error(data.error || 'Unable to complete this request.'), {
+      status: response.status,
+    });
   return data;
 }
 const stamp = (value: string) => (value ? new Date(value).toLocaleString() : 'Not received yet');

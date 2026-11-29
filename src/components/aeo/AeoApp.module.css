@@ -1715,3 +1715,74 @@
     border-top: 1px solid var(--search-rule);
   }
 }
+
+.agentSearch .searchAllowance {
+  font-size: .8125rem;
+  color: var(--search-muted);
+  font-weight: 600;
+}
+.searchReportTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  font-size: .8125rem;
+}
+.searchReportTools select {
+  max-width: min(100%, 28rem);
+}
+.searchEditorFields {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.searchRetry,
+.searchReviewQuote {
+  display: grid;
+  gap: 8px;
+}
+.searchRetry {
+  margin: 12px 0;
+}
+.agentSearch .searchFreshness {
+  background: oklch(96% .039 79);
+  color: oklch(43% .104 51);
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: .8125rem;
+}
+.searchReviewLayout,
+.searchReviewFacts {
+  display: grid;
+  align-items: start;
+  gap: 12px;
+  min-width: 0;
+}
+.searchReviewLayout:has(.searchReviewSources) {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 16px;
+}
+.searchReviewSources {
+  min-width: 0;
+  border-radius: 7px;
+  padding: 12px;
+  background: oklch(96% .017 151);
+}
+.searchReviewSources h5 {
+  margin: 0 0 6px;
+  font-size: .875rem;
+  font-weight: 650;
+}
+.searchReviewSources pre {
+  max-height: 17rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 8px;
+}
+@container search-panel (max-width: 610px) {
+  .searchReviewLayout:has(.searchReviewSources) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

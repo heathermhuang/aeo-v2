@@ -16,6 +16,13 @@ import {
 } from '@/lib/aeo/agent-search-outcomes';
 import styles from './AeoApp.module.css';
 
+const reviewable = (receipt: SearchReceipt) =>
+  receipt.state === 'retrieved' || receipt.state === 'no_results';
+const needsCollection = (receipt: SearchReceipt) =>
+  receipt.state === 'pending' ||
+  receipt.state === 'sending' ||
+  (receipt.state === 'interrupted' && !receipt.observedAt);
+
 const receiptLabels: Record<SearchReceipt['state'], string> = {
   pending: 'Waiting to run',
   sending: 'Request in progress',
@@ -85,13 +92,42 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
   const [notice, setNotice] = useState('');
   const [draft, setDraft] = useState<StartDraft>();
   const [view, setView] = useState<'baseline' | 'recheck'>();
+  const [dirty, setDirty] = useState(false);
+  const [reviewFocus, setReviewFocus] = useState<{ position: number; open: boolean }>();
   const mounted = useRef(false);
   const busyNow = useRef(false);
   const editorHeading = useRef<HTMLHeadingElement>(null);
+  const setupError = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     if (view) editorHeading.current?.focus();
   }, [view]);
+
+  useEffect(() => {
+    if (view && error) setupError.current?.focus();
+  }, [view, error]);
+
+  useEffect(() => {
+    if (!reviewFocus) return;
+    focusReview(reviewFocus.position, reviewFocus.open);
+    setReviewFocus(undefined);
+  }, [reviewFocus]);
+
+  function focusReview(position: number, open = true) {
+    const details = document.getElementById(`agent-search-review-${position}`);
+    if (details instanceof HTMLDetailsElement) {
+      if (open) details.open = true;
+      details.querySelector<HTMLElement>(open ? 'select' : 'summary')?.focus();
+    }
+  }
+
+  function closeSetup() {
+    if ((dirty || draft) && !window.confirm('Discard this draft?')) return;
+    setDraft(undefined);
+    setDirty(false);
+    setView(undefined);
+    setError('');
+  }
 
   async function refresh() {
     const result: SearchOverview = await api(endpoint);
@@ -149,10 +185,7 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
 
   async function continueRun(current: SearchRun) {
     while (mounted.current) {
-      const next = current.receipts.find(
-        r =>
-          ['pending', 'sending'].includes(r.state) || (r.state === 'interrupted' && !r.observedAt),
-      );
+      const next = current.receipts.find(needsCollection);
       if (!next) break;
       current = await post('step', { runId: current.id, position: next.position });
       if (!mounted.current) return;
@@ -168,14 +201,34 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
   function launch(payload: StartDraft) {
     setDraft(payload);
     void perform(async () => {
-      const started: SearchRun = await post('runs', payload);
+      let started: SearchRun;
+      try {
+        started = await post('runs', payload);
+      } catch (err) {
+        const status = err instanceof Error && 'status' in err ? err.status : undefined;
+        if (
+          mounted.current &&
+          typeof status === 'number' &&
+          status >= 400 &&
+          status < 500 &&
+          status !== 408
+        )
+          setDraft(undefined);
+        throw err;
+      }
       if (!mounted.current) return;
       setDraft(undefined);
+      setDirty(false);
       setView(undefined);
       setOverview(current => {
         if (!current || current.runs.some(item => item.id === started.id)) return current;
         const { id, baselineId, createdAt, remaining } = started;
-        return { ...current, runs: [{ id, baselineId, createdAt, remaining }, ...current.runs] };
+        return {
+          ...current,
+          remainingRuns:
+            current.remainingRuns === null ? null : Math.max(0, current.remainingRuns - 1),
+          runs: [{ id, baselineId, createdAt, remaining }, ...current.runs],
+        };
       });
       await selectRun(started);
       await continueRun(started);
@@ -184,13 +237,54 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
 
   if (!overview?.enrolled && !error) return null;
   const canRun = Boolean(overview?.canManage && overview.canCollect && overview.proof?.verifiedAt);
+  const allowance = overview?.remainingRuns;
+  const canStart = canRun && (allowance ?? 0) > 0;
+  const frozen = Boolean(overview?.runs.some(candidate => candidate.baselineId === run?.id));
+  const reviewableReceipts = run?.receipts.filter(reviewable) ?? [];
+  const reviewed = reviewableReceipts.filter(receipt => receipt.review).length;
+  const pending = run?.receipts.filter(needsCollection).length ?? 0;
+  const total = run?.receipts.length ?? 0;
+  const unavailable = total - pending - reviewableReceipts.length;
+  const comparisons =
+    run?.receipts.map(receipt => {
+      const prior = baseline?.receipts[receipt.position];
+      return prior && run.change ? compareSearchReceipts(prior, receipt, run.change) : undefined;
+    }) ?? [];
+  const nextReview =
+    overview?.canManage && !frozen
+      ? reviewableReceipts.find(receipt => !receipt.review)
+      : undefined;
+  const canResume = canRun && pending > 0;
   const canRecheck =
+    canStart &&
     run &&
     !run.baselineId &&
-    !run.remaining &&
-    run.receipts.every(r => !['retrieved', 'no_results'].includes(r.state) || r.review) &&
-    run.receipts.some(r => r.review?.some(f => f.verdict !== 'present'));
-  const frozen = Boolean(overview?.runs.some(candidate => candidate.baselineId === run?.id));
+    pending === 0 &&
+    reviewed === reviewableReceipts.length &&
+    reviewableReceipts.some(r => r.review?.some(f => f.verdict !== 'present'));
+  const allowanceText =
+    allowance === 0
+      ? 'Pilot allowance used. Saved checks are still available.'
+      : typeof allowance === 'number'
+        ? `${allowance} pilot ${allowance === 1 ? 'run' : 'runs'} left`
+        : '';
+  const baselineAction = () => setView('baseline');
+  const action =
+    canResume && run
+      ? {
+          label: busy ? 'Running check…' : 'Resume check',
+          click: () => perform(() => continueRun(run)),
+        }
+      : nextReview
+        ? { label: 'Review next question', click: () => focusReview(nextReview.position) }
+        : canRecheck
+          ? { label: 'Record correction and recheck', click: () => setView('recheck') }
+          : canStart
+            ? {
+                label: overview?.runs.length ? 'New baseline' : 'Set up a baseline',
+                click: baselineAction,
+              }
+            : undefined;
 
   return (
     <section className={styles.agentSearch} aria-labelledby="agent-search-title">
@@ -214,14 +308,14 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
             </div>
           )}
         </div>
-        {canRun && !draft && !view && (
+        {action && !view && (
           <div className={styles.searchHeaderActions}>
-            {canRecheck && (
+            {canStart && (canRecheck || nextReview || canResume) && (
               <button
                 type="button"
                 className={styles.searchQuiet}
                 disabled={busy}
-                onClick={() => setView('baseline')}
+                onClick={baselineAction}
               >
                 New baseline
               </button>
@@ -230,20 +324,16 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
               type="button"
               className={styles.searchNew}
               disabled={busy}
-              onClick={() => setView(canRecheck ? 'recheck' : 'baseline')}
+              onClick={action.click}
             >
-              {canRecheck ? <ArrowUpRight size={16} /> : <Plus size={16} />}
-              {canRecheck
-                ? 'Record correction and recheck'
-                : overview?.runs.length
-                  ? 'New baseline'
-                  : 'Set up a baseline'}
+              {action.click === baselineAction ? <Plus size={16} /> : <ArrowUpRight size={16} />}
+              {action.label}
             </button>
           </div>
         )}
       </header>
       <div className={styles.searchBody}>
-        {error && (
+        {error && !view && (
           <p role="alert" className={styles.searchMessage}>
             {error}
           </p>
@@ -260,10 +350,9 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
                 Saved checks
                 <select
                   value={run?.id ?? ''}
-                  disabled={busy}
+                  disabled={busy || Boolean(view)}
                   onChange={event => {
                     const id = event.target.value;
-                    setView(undefined);
                     if (!id) {
                       setRun(undefined);
                       setBaseline(undefined);
@@ -343,8 +432,11 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
           </div>
         )}
 
-        {canRun && view && !draft && (
-          <div className={styles.searchEditor}>
+        {allowanceText && overview?.canCollect && !view && (
+          <p className={styles.searchAllowance}>{allowanceText}</p>
+        )}
+        {view && (
+          <div className={styles.searchEditor} onChangeCapture={() => setDirty(true)}>
             <div className={styles.searchEditorHeading}>
               <h3 ref={editorHeading} tabIndex={-1}>
                 {view === 'baseline' ? 'New baseline' : 'Record a published correction'}
@@ -353,39 +445,44 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
                 type="button"
                 className={styles.searchQuiet}
                 disabled={busy}
-                onClick={() => setView(undefined)}
+                onClick={closeSetup}
               >
                 Close setup
               </button>
             </div>
-            {view === 'baseline' ? (
-              <BaselineForm key="baseline" busy={busy} launch={launch} />
-            ) : (
-              run && <RecheckForm key={run.id} run={run} busy={busy} launch={launch} />
+            {error && (
+              <p ref={setupError} tabIndex={-1} role="alert" className={styles.searchMessage}>
+                {error}
+              </p>
             )}
-          </div>
-        )}
-        {draft && canRun && (
-          <div className={styles.searchActions}>
-            <button
-              type="button"
-              className={styles.primary}
-              disabled={busy}
-              onClick={() => launch(draft)}
-            >
-              Retry run request
-            </button>
-            <button
-              type="button"
-              className={styles.searchQuiet}
-              disabled={busy}
-              onClick={() => {
-                setDraft(undefined);
-                setView(undefined);
-              }}
-            >
-              Close request
-            </button>
+            {draft && !busy && (
+              <div className={styles.searchRetry}>
+                <p>The request may have started. Retry to recover the same check.</p>
+                <button type="button" className={styles.primary} onClick={() => launch(draft)}>
+                  Retry run request
+                </button>
+              </div>
+            )}
+            <fieldset className={styles.searchEditorFields} disabled={busy || Boolean(draft)}>
+              {view === 'baseline' ? (
+                <BaselineForm
+                  key="baseline"
+                  busy={!canStart}
+                  launch={launch}
+                  allowanceText={allowanceText}
+                />
+              ) : (
+                run && (
+                  <RecheckForm
+                    key={run.id}
+                    run={run}
+                    busy={!canStart}
+                    launch={launch}
+                    allowanceText={allowanceText}
+                  />
+                )
+              )}
+            </fieldset>
           </div>
         )}
 
@@ -403,23 +500,54 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
             className={styles.searchReport}
             aria-label={run.baselineId ? 'Recheck report' : 'Baseline report'}
           >
-            {canRun &&
-              (run.remaining > 0 ||
-                run.receipts.some(r => r.state === 'interrupted' && !r.observedAt)) && (
-                <button
-                  type="button"
-                  className={styles.primary}
-                  disabled={busy}
-                  onClick={() => perform(() => continueRun(run))}
-                >
-                  {busy ? 'Running check…' : 'Resume check'}
-                </button>
-              )}
+            {total > 0 && (
+              <div className={styles.searchReportTools}>
+                <div>
+                  {pending > 0 ? (
+                    <p>
+                      {total - pending} of {total} {total === 1 ? 'question' : 'questions'}{' '}
+                      processed
+                    </p>
+                  ) : (
+                    <p>
+                      {reviewed} of {total} {total === 1 ? 'question' : 'questions'} reviewed
+                    </p>
+                  )}
+                  {unavailable > 0 && (
+                    <p>
+                      {unavailable} {unavailable === 1 ? 'question' : 'questions'} without
+                      reviewable evidence
+                    </p>
+                  )}
+                </div>
+                {run.receipts.length > 1 && (
+                  <label className={styles.searchHistory}>
+                    Jump to question
+                    <select
+                      value=""
+                      onChange={e => {
+                        document.getElementById(`agent-search-question-${e.target.value}`)?.focus();
+                      }}
+                    >
+                      <option value="">Choose a question</option>
+                      {run.receipts.map(receipt => (
+                        <option key={receipt.position} value={receipt.position}>
+                          {run.questions[receipt.position].query} ·{' '}
+                          {comparisons[receipt.position] ??
+                            (reviewable(receipt)
+                              ? outcomeLabels[reviewOutcome(receipt)]
+                              : receiptLabels[receipt.state])}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
             {run.receipts.map(receipt => {
               const question = run.questions[receipt.position];
               const prior = baseline?.receipts[receipt.position];
-              const comparison =
-                prior && run.change ? compareSearchReceipts(prior, receipt, run.change) : undefined;
+              const comparison = comparisons[receipt.position];
               const changes =
                 prior && run.change ? compareSearchFacts(prior, receipt, run.change) : [];
               const outcomeTone =
@@ -431,7 +559,9 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
               return (
                 <article key={receipt.position} className={styles.searchQuestion}>
                   <div className={styles.searchQuestionHeading}>
-                    <h3>{question.query}</h3>
+                    <h3 id={`agent-search-question-${receipt.position}`} tabIndex={-1}>
+                      {question.query}
+                    </h3>
                     {comparison && (
                       <span data-tone={outcomeTone} className={styles.searchOutcome}>
                         {outcomeTone === 'positive' && (
@@ -469,26 +599,31 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
                       </ul>
                     </details>
                   )}
-                  {overview?.canManage &&
-                    !frozen &&
-                    ['retrieved', 'no_results'].includes(receipt.state) && (
-                      <ReviewForm
-                        key={`${run.id}/${receipt.position}/${receipt.reviewedAt}`}
-                        receipt={receipt}
-                        question={question}
-                        busy={busy}
-                        save={facts =>
-                          perform(async () => {
-                            const saved = await post('review', {
-                              runId: run.id,
-                              position: receipt.position,
-                              facts,
-                            });
-                            if (mounted.current) setRun(saved);
-                          })
-                        }
-                      />
-                    )}
+                  {overview?.canManage && !frozen && reviewable(receipt) && (
+                    <ReviewForm
+                      key={`${run.id}/${receipt.position}/${receipt.reviewedAt}`}
+                      receipt={receipt}
+                      question={question}
+                      busy={busy}
+                      save={facts =>
+                        perform(async () => {
+                          const saved: SearchRun = await post('review', {
+                            runId: run.id,
+                            position: receipt.position,
+                            facts,
+                          });
+                          if (!mounted.current) return;
+                          const next = saved.receipts.find(r => reviewable(r) && !r.review);
+                          setRun(saved);
+                          setNotice(next ? 'Review saved. Next question ready.' : 'Review saved.');
+                          setReviewFocus({
+                            position: next?.position ?? receipt.position,
+                            open: Boolean(next),
+                          });
+                        })
+                      }
+                    />
+                  )}
                 </article>
               );
             })}
@@ -586,21 +721,7 @@ function SearchEvidence({
             {receiptLabels[receipt.state]}
             {receipt.status && ` · HTTP ${receipt.status}`}
           </p>
-          {receipt.passages.map(p => (
-            <details className={styles.searchDisclosure} key={p.rank}>
-              <summary>
-                <span>
-                  Rank {p.rank} · {p.reference}
-                </span>
-                <ChevronDown size={16} />
-              </summary>
-              <p>
-                {p.canonical || 'Source has no approved mapping'}
-                {p.truncated && ' · Excerpt shortened'}
-              </p>
-              <pre className={styles.answerBody}>{p.excerpt || 'Empty passage'}</pre>
-            </details>
-          ))}
+          <SearchPassages passages={receipt.passages} />
           <details className={styles.searchDisclosure}>
             <summary>
               Approved source mappings <ChevronDown size={16} />
@@ -624,7 +745,15 @@ function SearchEvidence({
   );
 }
 
-function BaselineForm({ busy, launch }: { busy: boolean; launch: (input: StartDraft) => void }) {
+function BaselineForm({
+  busy,
+  launch,
+  allowanceText,
+}: {
+  busy: boolean;
+  launch: (input: StartDraft) => void;
+  allowanceText: string;
+}) {
   const [questions, setQuestions] = useState([newQuestion()]);
   return (
     <form
@@ -643,6 +772,7 @@ function BaselineForm({ busy, launch }: { busy: boolean; launch: (input: StartDr
         public search endpoint.
       </p>
       <QuestionFields questions={questions} onChange={setQuestions} />
+      <p className={styles.searchAllowance}>{allowanceText}</p>
       <button className={styles.primary} disabled={busy}>
         Run check
       </button>
@@ -842,61 +972,34 @@ function ReviewForm({
     );
   }
   return (
-    <details className={styles.searchDisclosure}>
+    <details className={styles.searchDisclosure} id={`agent-search-review-${receipt.position}`}>
       <summary>
         {receipt.review ? 'Edit fact review' : 'Review expected facts'} <ChevronDown size={16} />
       </summary>
       <form className={styles.searchGroup} onSubmit={submit}>
         <p>
-          Read the three excerpts together. Mark a fact present only when approved sources support
-          the complete claim and its qualifiers. Record contradictions even when another passage
-          supports the fact.
+          Check each complete fact and qualifier against the passages. Record any contradictory or
+          stale evidence.
         </p>
-        {question.facts.map((f, i) => (
-          <fieldset className={styles.searchFields} key={i}>
-            <legend>
-              {f.fact}
-              {f.qualifier ? ` · ${f.qualifier}` : ''}
-            </legend>
-            <label>
-              Verdict
-              <select
-                name={`verdict-${i}`}
-                required
-                defaultValue={receipt.review?.[i].verdict ?? ''}
-              >
-                <option value="" disabled>
-                  Choose a verdict
-                </option>
-                {Object.entries(verdicts).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {receipt.passages.map(p => (
-              <label key={p.rank}>
-                Exact quote from rank {p.rank}
-                <textarea
-                  name={`quote-${i}-${p.rank}`}
-                  rows={2}
-                  maxLength={2000}
-                  defaultValue={receipt.review?.[i].evidence.find(e => e.rank === p.rank)?.quote}
-                />
-              </label>
-            ))}
-            <label>
-              Review note
-              <textarea
-                name={`note-${i}`}
-                maxLength={1000}
-                rows={2}
-                defaultValue={receipt.review?.[i].note}
+        <div className={styles.searchReviewLayout}>
+          {receipt.passages.length > 0 && (
+            <div className={styles.searchReviewSources}>
+              <h5>Passages to review</h5>
+              <SearchPassages passages={receipt.passages} />
+            </div>
+          )}
+          <div className={styles.searchReviewFacts}>
+            {question.facts.map((fact, i) => (
+              <ReviewFact
+                key={i}
+                fact={fact}
+                index={i}
+                passages={receipt.passages}
+                saved={receipt.review?.[i]}
               />
-            </label>
-          </fieldset>
-        ))}
+            ))}
+          </div>
+        </div>
         <button className={styles.primary} disabled={busy}>
           Save fact review
         </button>
@@ -905,14 +1008,140 @@ function ReviewForm({
   );
 }
 
+function SearchPassages({ passages }: { passages: SearchReceipt['passages'] }) {
+  return passages.map(passage => (
+    <details className={styles.searchDisclosure} key={passage.rank}>
+      <summary>
+        <span>
+          Rank {passage.rank} · {passage.reference}
+        </span>
+        <ChevronDown size={16} />
+      </summary>
+      <p>
+        {passage.canonical || 'Source has no approved mapping'}
+        {passage.truncated && ' · Excerpt shortened'}
+      </p>
+      <pre className={styles.answerBody}>{passage.excerpt || 'Empty passage'}</pre>
+    </details>
+  ));
+}
+
+function ReviewFact({
+  fact,
+  index,
+  passages,
+  saved,
+}: {
+  fact: SearchQuestion['facts'][number];
+  index: number;
+  passages: SearchReceipt['passages'];
+  saved?: SearchReview[number];
+}) {
+  const [verdict, setVerdict] = useState(saved?.verdict ?? '');
+  const [ranks, setRanks] = useState(saved?.evidence.map(e => e.rank) ?? []);
+  const quoteToFocus = useRef<number | undefined>(undefined);
+  const unused = passages.filter(
+    p => !ranks.includes(p.rank) && (verdict !== 'present' || p.canonical),
+  );
+  const needsQuote = verdict === 'present' || verdict === 'contradictory' || verdict === 'stale';
+  const needsNote = verdict === 'contradictory' || verdict === 'stale' || verdict === 'unclear';
+  return (
+    <fieldset className={styles.searchFields}>
+      <legend>
+        {fact.fact}
+        {fact.qualifier ? ` · ${fact.qualifier}` : ''}
+      </legend>
+      <label>
+        Verdict
+        <select
+          name={`verdict-${index}`}
+          required
+          value={verdict}
+          onChange={e => setVerdict(e.target.value as typeof verdict)}
+        >
+          <option value="" disabled>
+            Choose a verdict
+          </option>
+          {Object.entries(verdicts).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {ranks.map(rank => (
+        <div key={rank} className={styles.searchReviewQuote}>
+          <label>
+            Exact quote from rank {rank}
+            <textarea
+              ref={node => {
+                if (node && quoteToFocus.current === rank) {
+                  quoteToFocus.current = undefined;
+                  node.focus();
+                }
+              }}
+              name={`quote-${index}-${rank}`}
+              rows={2}
+              maxLength={2000}
+              defaultValue={saved?.evidence.find(e => e.rank === rank)?.quote}
+            />
+          </label>
+          <button
+            type="button"
+            className={styles.searchQuiet}
+            onClick={() => setRanks(ranks.filter(r => r !== rank))}
+          >
+            Remove quote from rank {rank}
+          </button>
+        </div>
+      ))}
+      {unused.length > 0 && (
+        <label>
+          Add quote from a passage
+          <select
+            value=""
+            onChange={e => {
+              const rank = Number(e.target.value);
+              quoteToFocus.current = rank;
+              setRanks([...ranks, rank]);
+            }}
+          >
+            <option value="" disabled>
+              Choose a rank
+            </option>
+            {unused.map(passage => (
+              <option key={passage.rank} value={passage.rank}>
+                Rank {passage.rank} · {passage.reference}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {needsQuote && ranks.length === 0 && <p>Quote a passage that supports this verdict.</p>}
+      <label>
+        {needsNote ? 'Review note (required)' : 'Review note'}
+        <textarea
+          name={`note-${index}`}
+          maxLength={1000}
+          rows={2}
+          required={needsNote}
+          defaultValue={saved?.note}
+        />
+      </label>
+    </fieldset>
+  );
+}
+
 function RecheckForm({
   run,
   busy,
   launch,
+  allowanceText,
 }: {
   run: SearchRun;
   busy: boolean;
   launch: (input: StartDraft) => void;
+  allowanceText: string;
 }) {
   const available = run.receipts.filter(r => r.review?.some(f => f.verdict !== 'present'));
   const [position, setPosition] = useState(available[0].position);
@@ -1025,6 +1254,12 @@ function RecheckForm({
           <QuestionFields questions={questions} onChange={setQuestions} fixed />
         </>
       )}
+      {freshness === 'unconfirmed' && (
+        <p className={styles.searchFreshness}>
+          This recheck uses one pilot run. Its comparison will be marked inconclusive.
+        </p>
+      )}
+      <p className={styles.searchAllowance}>{allowanceText}</p>
       <button className={styles.primary} disabled={busy}>
         Run check
       </button>

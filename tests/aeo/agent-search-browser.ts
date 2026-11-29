@@ -137,13 +137,51 @@ try {
   await panel.getByLabel('Required qualifier, if any').fill('Text or JSON');
   await panel.getByLabel('Canonical source URL').fill(docs);
   await panel.getByLabel('Approved source aliases, one per line').fill('docs/api/index.formats.md');
+  await expect(panel.getByText('3 pilot runs left')).toBeVisible();
+  page.once('dialog', dialog => dialog.dismiss());
+  await panel.getByRole('button', { name: 'Close setup' }).click();
+  await expect(panel.getByLabel('Approved question')).toHaveValue(query);
+  await panel.getByLabel('Canonical source URL').fill(docs.replace('https:', 'http:'));
   await panel.getByRole('button', { name: 'Run check', exact: true }).click();
+  await expect(panel.getByRole('alert')).toHaveText(
+    'Enter a valid HTTPS URL for each canonical source.',
+  );
+  await expect(panel.getByLabel('Expected fact')).toHaveValue('The API accepts two formats');
+  await panel.getByLabel('Canonical source URL').fill(docs);
+
+  let firstRequestId: string | undefined;
+  let replayRequestId: string | undefined;
+  await page.route('**/agent-search/runs', async route => {
+    const id = route.request().postDataJSON().requestId;
+    if (!firstRequestId) {
+      firstRequestId = id;
+      const result = await route.fetch();
+      assert.equal(result.status(), 200);
+      await route.abort(); // The server committed, but the response was lost.
+    } else {
+      replayRequestId = id;
+      await route.continue();
+    }
+  });
+  await panel.getByRole('button', { name: 'Run check', exact: true }).click();
+  await expect(
+    panel.getByText('The request may have started. Retry to recover the same check.'),
+  ).toBeVisible();
+  await panel.getByRole('button', { name: 'Retry run request' }).click();
+  await expect(panel.getByRole('heading', { name: 'Awaiting review' })).toBeVisible();
+  assert.ok(firstRequestId);
+  assert.equal(replayRequestId, firstRequestId);
+  await page.unroute('**/agent-search/runs');
+  await expect(panel.getByText('2 pilot runs left')).toBeVisible();
   await expect(panel.getByRole('heading', { name: 'Awaiting review' })).toBeVisible();
   const savedChecks = panel.getByLabel('Saved checks');
   await expect(savedChecks).not.toHaveValue('');
   const baseline = await savedChecks.inputValue();
-  await panel.getByText('Review expected facts').click();
+  await panel.getByRole('button', { name: 'Review next question' }).click();
+  await expect(panel.getByLabel('Verdict')).toBeFocused();
+  await expect(panel.getByRole('heading', { name: 'Passages to review' })).toBeVisible();
   await panel.getByLabel('Verdict').selectOption('stale');
+  await panel.getByLabel('Add quote from a passage').selectOption('1');
   await panel.getByLabel('Exact quote from rank 1').fill('JSON only');
   await panel.getByLabel('Review note').fill('The API also accepts text.');
   await panel.getByRole('button', { name: 'Save fact review' }).click();
@@ -159,6 +197,9 @@ try {
   const available = new Date(Date.now() + 1000);
   const publishedAt = localDateTime(available);
   await panel.getByLabel('Published at (your local time)').fill(publishedAt);
+  await expect(
+    panel.getByText('This recheck uses one pilot run. Its comparison will be marked inconclusive.'),
+  ).toBeVisible();
   await panel.getByLabel('Index and cache freshness').selectOption('confirmed');
   await panel.getByLabel('Observed refresh at (your local time)').fill(publishedAt);
   await panel
@@ -171,8 +212,9 @@ try {
   await expect(savedChecks).not.toHaveValue(baseline);
   const recheck = await savedChecks.inputValue();
   assert.notEqual(recheck, baseline);
-  await panel.getByText('Review expected facts').click();
+  await panel.getByRole('button', { name: 'Review next question' }).click();
   await panel.getByLabel('Verdict').selectOption('present');
+  await panel.getByLabel('Add quote from a passage').selectOption('1');
   await panel.getByLabel('Exact quote from rank 1').fill('The fixture API accepts text or JSON.');
   await panel.getByRole('button', { name: 'Save fact review' }).click();
   await expect(panel.getByText('Improvement', { exact: true })).toBeVisible();
@@ -225,6 +267,59 @@ try {
   await openReport(mobile, recheck);
   await expect(checkPanel(mobile).getByText('Improvement', { exact: true })).toBeVisible();
   console.log('PASS Phone layout, saved report readback and workspace switching');
+  await phonePanel.getByRole('button', { name: 'New baseline' }).click();
+  for (let index = 1; index <= 10; index++) {
+    const inputs = phonePanel.getByRole('group', { name: `Question ${index}`, exact: true });
+    await inputs
+      .getByLabel('Approved question')
+      .fill(`Which formats does fixture example ${index} accept?`);
+    await inputs.getByLabel('Expected fact', { exact: true }).fill('The API accepts text or JSON');
+    await inputs.getByLabel('Canonical source URL').fill(docs);
+    await inputs
+      .getByLabel('Approved source aliases, one per line')
+      .fill('docs/api/index.formats.md');
+    if (index < 10)
+      await phonePanel.getByRole('button', { name: 'Add question', exact: true }).click();
+  }
+  await phonePanel.getByRole('button', { name: 'Run check', exact: true }).click();
+  await expect(phonePanel.getByText('0 of 10 questions reviewed')).toBeVisible();
+  await expect(
+    phonePanel.getByText('Pilot allowance used. Saved checks are still available.'),
+  ).toBeVisible();
+  await expect(phonePanel.getByRole('button', { name: 'New baseline' })).toHaveCount(0);
+  await phonePanel.getByLabel('Jump to question').selectOption('9');
+  await expect(
+    phonePanel.getByRole('heading', { name: 'Which formats does fixture example 10 accept?' }),
+  ).toBeFocused();
+  await phonePanel.getByRole('button', { name: 'Review next question' }).click();
+  for (let index = 1; index <= 10; index++) {
+    const review = phonePanel.getByRole('article').filter({
+      has: mobile.getByRole('heading', {
+        name: `Which formats does fixture example ${index} accept?`,
+        exact: true,
+      }),
+    });
+    await expect(review.getByLabel('Verdict')).toBeFocused();
+    await review.getByLabel('Verdict').selectOption('present');
+    await review.getByLabel('Add quote from a passage').selectOption('1');
+    await review
+      .getByLabel('Exact quote from rank 1')
+      .fill('The fixture API accepts text or JSON.');
+    await review.getByRole('button', { name: 'Save fact review' }).click();
+    await expect(phonePanel.getByText(`${index} of 10 questions reviewed`)).toBeVisible();
+  }
+  await expect(phonePanel.getByRole('status').filter({ hasText: 'Review saved.' })).toBeVisible();
+  const tenQuestionRun = await phonePanel.getByLabel('Saved checks').inputValue();
+  await db.query(
+    "UPDATE aeo_agent_search_receipt SET state='timeout', review=NULL, passages='[]' WHERE run_id=$1 AND position=9",
+    [tenQuestionRun],
+  );
+  await mobile.reload();
+  await chooseTeam(mobile, workspace);
+  await crawl(mobile);
+  await expect(phonePanel.getByText('9 of 10 questions reviewed')).toBeVisible();
+  await expect(phonePanel.getByText('1 question without reviewable evidence')).toBeVisible();
+  console.log('PASS Ten-question phone review, keyboard focus and pilot allowance');
   await db.query('UPDATE aeo_agent_search_enrollment SET enabled=false WHERE website_id=$1', [
     site,
   ]);

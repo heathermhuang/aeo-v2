@@ -135,6 +135,14 @@ export function agentSearchFor(
         const scope = await scoped(tx);
         const pilot = await enrollment(tx, scope);
         const domain = pilot && (await proof(tx, scope));
+        const used =
+          pilot && scope.canManage
+            ? ((
+                await tx.query('SELECT reserved FROM aeo_agent_search_budget WHERE scope=$1', [
+                  'site:' + siteId,
+                ])
+              ).rows[0]?.reserved ?? 0)
+            : null;
         const { rows: runs } = await tx.query<SearchRunSummary>(
           `SELECT r.id,r.created_at AS "createdAt",r.baseline_id AS "baselineId",
           (SELECT count(*)::int FROM aeo_agent_search_receipt WHERE run_id=r.id AND ${active}) AS remaining
@@ -146,6 +154,7 @@ export function agentSearchFor(
           enrolled: Boolean(pilot),
           canManage: scope.canManage,
           canCollect: Boolean(pilot?.enabled && collecting()),
+          remainingRuns: used === null ? null : Math.max(0, siteLimit - used),
           proof: domain
             ? {
                 name: crawlerProofName(scope.hostname),
@@ -211,7 +220,18 @@ export function agentSearchFor(
       });
     },
     async start(input: unknown) {
-      const data = startSearchInput.parse(input);
+      const parsed = startSearchInput.safeParse(input);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        const message =
+          issue.code === 'custom' && issue.message !== 'Invalid input'
+            ? issue.message
+            : issue.path.includes('canonical')
+              ? 'Enter a valid HTTPS URL for each canonical source.'
+              : 'Check the question, evidence and source fields, then try again.';
+        throw new AeoError(400, message);
+      }
+      const data = parsed.data;
       const { requestId, ...payload } = data;
       const hash = digest(JSON.stringify(payload));
       return transaction(async tx => {

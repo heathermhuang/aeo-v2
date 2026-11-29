@@ -24,7 +24,11 @@ const request = https.request;
 https.request = function (url, options, callback) {
   if (!(url instanceof URL) || url.hostname !== host) return request.apply(this, arguments);
   assert.equal(url.pathname, '/.well-known/search');
-  assert.equal(url.searchParams.get('q'), 'Which formats does the fixture API accept?');
+  const query = url.searchParams.get('q');
+  assert.ok(
+    query === 'Which formats does the fixture API accept?' ||
+      /^Which formats does fixture example (?:[1-9]|10) accept\?$/.test(query),
+  );
   assert.equal(options.headers.accept, 'text/markdown');
   assert.equal(options.servername, host);
   assert.equal(options.rejectUnauthorized, true);

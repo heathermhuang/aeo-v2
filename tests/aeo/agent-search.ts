@@ -144,6 +144,8 @@ try {
   proofHash = digest(challenge.value);
   assert.ok((await check('manager').verifyProof()).verifiedAt);
   assert.ok((await check('reader').overview()).proof?.verifiedAt);
+  assert.equal((await check('reader').overview()).remainingRuns, null);
+  assert.equal((await check('owner').overview()).remainingRuns, 3);
   assert.equal(JSON.stringify(await check('reader').overview()).includes(challenge.value), false);
 
   const input = baselineInput();
@@ -266,6 +268,7 @@ try {
   await check('owner').step({ runId: last.id, position: 0 });
   assert.equal(queryCount, 3);
   await deny(check('owner').start(baselineInput()), 429);
+  assert.equal((await check('owner').overview()).remainingRuns, 0);
   // Simulate a terminated process whose claim outlived it.
   await db.query(
     `UPDATE aeo_agent_search_receipt SET state='sending',observed_at=NULL,
@@ -275,8 +278,11 @@ try {
   assert.equal((await check('reader').run(last.id)).receipts[0].state, 'interrupted');
   await check('owner').step({ runId: last.id, position: 0 });
   assert.equal(
-    (await db.query('SELECT state FROM aeo_agent_search_receipt WHERE run_id=$1', [last.id]))
-      .rows[0].state,
+    (
+      await db.query('SELECT state FROM aeo_agent_search_receipt WHERE run_id=$1 AND position=0', [
+        last.id,
+      ])
+    ).rows[0].state,
     'interrupted',
   );
   assert.equal(queryCount, 3);

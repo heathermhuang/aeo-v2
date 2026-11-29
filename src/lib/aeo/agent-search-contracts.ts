@@ -144,6 +144,7 @@ export type SearchOverview = {
   enrolled: boolean;
   canCollect: boolean;
   canManage: boolean;
+  remainingRuns: number | null;
   proof: { name: string; expiresAt: string; verifiedAt: string | null } | null;
   runs: SearchRunSummary[];
 };
