@@ -884,14 +884,15 @@
 }
 .skip {
   position: fixed;
-  top: -80px;
+  top: 10px;
   left: 24px;
   z-index: 100;
-  background: #fff;
+  background: var(--paper);
   padding: 12px;
+  clip-path: inset(50%);
 }
 .skip:focus {
-  top: 10px;
+  clip-path: none;
 }
 @media (min-width: 1500px) {
   .main {
@@ -1256,69 +1257,410 @@
 }
 
 .agentSearch {
+  --search-forest: oklch(28% .039 165);
+  --search-cream: oklch(98.5% .009 116);
+  --search-green: oklch(36% .075 155);
+  --search-rule: oklch(89% .014 151);
+  --search-muted: oklch(43% .025 155);
+  --search-serif: Charter, "Iowan Old Style", Georgia, serif;
+  container: search-panel / inline-size;
+  margin-bottom: 40px;
   overflow-wrap: anywhere;
+  background: var(--paper);
+  border: 1px solid var(--search-rule);
+  border-radius: 14px;
 }
-.agentSearch h4 {
-  font-size: 15px;
+.searchHeader {
+  background: var(--search-forest);
+  color: var(--search-cream);
+  border-radius: 13px 13px 0 0;
+  padding: 25px 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
 }
-.agentSearch dt {
+.agentSearch .searchHeader h2 {
+  font: 400 2.125rem/1.04 var(--search-serif);
+  letter-spacing: -.035em;
+  color: inherit;
+}
+.searchSite,
+.searchActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.searchSite {
+  margin-top: 12px;
+  font-size: .8125rem;
+  color: oklch(89% .037 155);
+}
+.searchDns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: oklch(91% .046 91);
+}
+.searchDns[data-active="true"] {
+  color: oklch(91% .071 153);
+}
+.searchDns > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.searchHeaderActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.agentSearch .searchNew,
+.agentSearch .searchQuiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: .8125rem;
+  border-radius: 7px;
+  padding: 0 14px;
+}
+.agentSearch .searchNew {
+  color: var(--search-forest);
+  background: var(--search-cream);
+  white-space: normal;
+}
+.agentSearch .searchNew:hover {
+  background: oklch(93% .05 151);
+}
+.searchNew svg,
+.searchDnsEditor svg,
+.searchDisclosure svg {
+  flex-shrink: 0;
+}
+.agentSearch .searchQuiet {
+  background: transparent;
+  color: var(--search-green);
+}
+.agentSearch .searchHeader .searchQuiet {
+  color: var(--search-cream);
+  border: 1px solid oklch(51% .032 164);
+}
+.agentSearch .searchQuiet:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.searchBody {
+  display: grid;
+  gap: 22px;
+  padding: 22px 28px 26px;
+}
+.searchToolbar {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.agentSearch .searchHistory {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  color: var(--search-muted);
   font-weight: 600;
 }
-.agentSearch dd {
-  margin: 0 0 8px;
+.agentSearch .searchHistory select {
+  width: auto;
+  max-width: 100%;
+  min-height: 44px;
+  font-weight: 500;
+}
+.searchDnsEditor {
+  min-width: 0;
+  margin-left: auto;
+}
+.searchDnsEditor[open] {
+  width: 100%;
+}
+.searchDnsEditor summary {
+  width: fit-content;
+  color: var(--search-muted);
+}
+.searchDnsContent {
+  display: grid;
+  gap: 14px;
+  padding: 12px 16px 16px;
+  background: oklch(96% .017 151);
+  border-radius: 8px;
+  font-size: .875rem;
+}
+.searchDnsContent dl,
+.searchDnsContent dd {
+  margin: 0;
+}
+.searchDnsContent dt {
+  font-weight: 600;
+  margin-top: 6px;
+}
+.searchMessage {
+  padding: 10px 14px;
+  border: 1px solid var(--search-rule);
+  border-radius: 7px;
+}
+.searchMessage[role="alert"] {
+  color: oklch(43% .13 37);
+  background: oklch(96% .028 56);
+}
+.searchEmpty {
+  margin: 0;
+  padding: 16px 0 6px;
+  font-size: .9375rem;
+}
+.searchReport {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.searchQuestion {
+  padding-top: 19px;
+  border-top: 1px solid var(--search-rule);
+  min-width: 0;
+}
+.searchQuestionHeading {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-bottom: 17px;
+}
+.agentSearch .searchQuestionHeading h3 {
+  font-size: 1.25rem;
+  line-height: 1.27;
+  letter-spacing: -.023em;
+  font-weight: 620;
+  max-width: 39ch;
+}
+.searchOutcome {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  max-width: min(45%, 22rem);
+  color: var(--search-muted);
+  background: oklch(95% .013 151);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: .75rem;
+  line-height: 1.35;
+  font-weight: 650;
+}
+.searchOutcome[data-tone="positive"] {
+  color: var(--search-green);
+  background: oklch(93% .05 151);
+}
+.searchOutcome[data-tone="caution"] {
+  color: oklch(43% .104 51);
+  background: oklch(95% .039 79);
+}
+.searchEvidenceGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--search-rule);
+  border-radius: 8px;
+  background: oklch(98.6% .01 116);
+}
+.searchEvidenceGrid[data-paired="true"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.searchEvidence {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px 18px 7px;
+}
+.searchEvidence > .searchDisclosure {
+  margin-top: auto;
+}
+.searchEvidence + .searchEvidence {
+  border-inline-start: 1px solid var(--search-rule);
+}
+.searchEvidenceMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 10px;
+  font-size: .75rem;
+  line-height: 1.4;
+  color: var(--search-muted);
+}
+.searchEvidenceMeta > span {
+  font-weight: 700;
+}
+.searchEvidence h4 {
+  margin-top: 5px;
+  font-weight: 650;
+  font-size: .9375rem;
+  line-height: 1.3;
+}
+.searchEvidence[data-outcome="supported"] h4 {
+  color: var(--search-green);
+}
+.searchEvidence[data-outcome="issue"] h4 {
+  color: oklch(43% .104 51);
+}
+.searchFacts {
+  list-style: none;
+  padding: 0;
+  margin: 13px 0 9px;
+  display: grid;
+  gap: 12px;
+}
+.searchFacts > li + li {
+  border-top: 1px solid var(--search-rule);
+  padding-top: 11px;
+}
+.searchFacts p,
+.searchCorrection,
+.searchSources {
+  font-size: .8125rem;
+  line-height: 1.5;
+}
+.searchFacts p + p {
+  margin-top: 4px;
+}
+.searchFacts .searchFact {
+  color: var(--ink);
+}
+.searchFactVerdict {
+  font-weight: 650;
+}
+.searchQuote {
+  margin: 0 0 9px;
+}
+.searchQuote blockquote,
+.searchCorrection blockquote {
+  margin: 0;
+  color: var(--search-forest);
+  font: 400 1.1875rem/1.26 var(--search-serif);
+}
+.searchQuote figcaption {
+  color: var(--search-muted);
+  margin-top: 4px;
+  font-size: .75rem;
+}
+.searchDisclosure {
+  border-top: 1px solid var(--search-rule);
+  min-width: 0;
+}
+.searchQuestion > .searchDisclosure {
+  margin-top: 8px;
+  border-top: 0;
+}
+.searchQuestion > .searchDisclosure + .searchDisclosure {
+  border-top: 1px solid var(--search-rule);
+}
+.searchDisclosure summary,
+.searchDnsEditor summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+  font-size: .8125rem;
+  font-weight: 600;
+}
+.searchDisclosure summary::-webkit-details-marker,
+.searchDnsEditor summary::-webkit-details-marker {
+  display: none;
+}
+.searchDisclosure summary > svg:last-child,
+.searchDnsEditor summary > svg:last-child {
+  margin-left: auto;
+  color: var(--search-muted);
+}
+.searchDisclosure[open] > summary > svg:last-child,
+.searchDnsEditor[open] > summary > svg:last-child {
+  transform: rotate(180deg);
+}
+.searchDisclosure summary:hover,
+.searchDnsEditor summary:hover {
+  color: var(--search-green);
+}
+.searchSources,
+.searchCorrection {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+.searchSources pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px;
+}
+.searchSources ul,
+.searchDisclosure > ul {
+  padding-inline-start: 18px;
+}
+.searchEditor {
+  border-top: 1px solid var(--search-rule);
+  padding-top: 12px;
+}
+.searchEditorHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.searchEditorHeading h3 {
+  font-size: 1.125rem;
+  font-weight: 650;
 }
 .searchGroup,
 .searchFields {
   min-width: 0;
   display: grid;
   gap: 12px;
+  max-width: 48rem;
 }
 .searchGroup {
-  border-top: 1px solid var(--line);
-  padding-top: 16px;
+  padding: 4px 0 12px;
 }
 .searchFields {
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 1px solid var(--search-rule);
+  border-radius: 7px;
   padding: 12px;
 }
 .searchFields legend {
   padding: 0 5px;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: .8125rem;
+  font-weight: 650;
 }
-.searchActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+.searchFields > .searchFields {
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--search-rule);
+  padding: 0 0 12px;
+  margin-bottom: 2px;
 }
 .agentSearch button {
   justify-self: start;
   min-height: 44px;
 }
-.agentSearch summary {
-  cursor: pointer;
-  padding: 9px 0;
-  min-height: 40px;
+.agentSearch :is(button, select, summary):focus-visible {
+  outline: 2px solid oklch(55% .13 156);
+  outline-offset: 3px;
 }
-.agentSearch ul {
-  margin: 0;
-  padding-left: 22px;
-}
-.agentSearch li + li {
-  margin-top: 9px;
-}
-.agentSearch blockquote {
-  margin: 8px 0;
-  padding: 3px 10px;
-  border-left: 2px solid var(--line);
-}
-.searchExcerpt {
-  border-bottom: 1px solid var(--line);
-}
-.searchExcerpt pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.agentSearch .searchHeader button:focus-visible {
+  outline-color: var(--search-cream);
 }
 .searchCheckbox {
   display: flex;
@@ -1327,4 +1669,49 @@
 }
 .agentSearch .searchCheckbox input {
   width: auto;
+}
+
+@container search-panel (max-width: 610px) {
+  .searchHeader,
+  .searchBody {
+    padding-inline: 16px;
+  }
+  .searchHeader {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 14px;
+    padding-block: 18px;
+  }
+  .searchHeaderActions {
+    justify-content: flex-start;
+  }
+  .agentSearch .searchHeader h2 {
+    font-size: 1.75rem;
+  }
+  .searchSite {
+    margin-top: 8px;
+  }
+  .searchBody {
+    gap: 16px;
+  }
+  .searchToolbar {
+    gap: 4px 12px;
+  }
+  .searchDnsEditor {
+    margin-left: 0;
+  }
+  .searchQuestionHeading {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .searchOutcome {
+    max-width: 100%;
+  }
+  .searchEvidenceGrid[data-paired="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .searchEvidence + .searchEvidence {
+    border-inline-start: 0;
+    border-top: 1px solid var(--search-rule);
+  }
 }

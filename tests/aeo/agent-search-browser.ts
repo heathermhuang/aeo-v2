@@ -138,7 +138,7 @@ try {
   await panel.getByLabel('Canonical source URL').fill(docs);
   await panel.getByLabel('Approved source aliases, one per line').fill('docs/api/index.formats.md');
   await panel.getByRole('button', { name: 'Run check', exact: true }).click();
-  await expect(panel.getByText('Passages retrieved', { exact: false })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Awaiting review' })).toBeVisible();
   const savedChecks = panel.getByLabel('Saved checks');
   await expect(savedChecks).not.toHaveValue('');
   const baseline = await savedChecks.inputValue();
@@ -176,9 +176,14 @@ try {
   await panel.getByLabel('Exact quote from rank 1').fill('The fixture API accepts text or JSON.');
   await panel.getByRole('button', { name: 'Save fact review' }).click();
   await expect(panel.getByText('Improvement', { exact: true })).toBeVisible();
-  await panel.getByText('Baseline evidence', { exact: true }).click();
-  await expect(panel.getByText('Rank 1 · “JSON only”')).toBeVisible();
-  await page.screenshot({ path: join(output, 'desktop.png'), fullPage: true });
+  const desktopBaseline = panel.getByRole('region', { name: 'Baseline evidence' });
+  const desktopRecheck = panel.getByRole('region', { name: 'Recheck evidence' });
+  await expect(desktopBaseline.getByText('“JSON only”', { exact: true })).toBeVisible();
+  await expect(
+    desktopRecheck.getByText('“The fixture API accepts text or JSON.”', { exact: true }),
+  ).toBeVisible();
+  assert.ok((await desktopRecheck.boundingBox())!.x > (await desktopBaseline.boundingBox())!.x);
+  await panel.screenshot({ path: join(output, 'desktop.png') });
   console.log(
     'PASS Desktop baseline, correction and fresh synthetic recheck through the actual private app',
   );
@@ -193,10 +198,25 @@ try {
   const mobile = await phone.newPage();
   await mobile.goto(origin);
   await chooseTeam(mobile, workspace);
-  await openReport(mobile, recheck);
+  await crawl(mobile);
+  await expect(checkPanel(mobile).getByLabel('Saved checks')).toHaveValue(recheck);
   await expect(checkPanel(mobile).getByText('Improvement', { exact: true })).toBeVisible();
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await mobile.screenshot({ path: join(output, 'phone.png'), fullPage: true });
+  const phonePanel = checkPanel(mobile);
+  const phoneBaseline = phonePanel.getByRole('region', { name: 'Baseline evidence' });
+  const phoneRecheck = phonePanel.getByRole('region', { name: 'Recheck evidence' });
+  await expect
+    .poll(async () => {
+      const before = await phoneBaseline.boundingBox();
+      const after = await phoneRecheck.boundingBox();
+      return Boolean(before && after && after.y >= before.y + before.height);
+    })
+    .toBe(true);
+  await expect(mobile.getByRole('link', { name: 'Skip to content' })).toHaveCSS(
+    'clip-path',
+    'inset(50%)',
+  );
+  await phonePanel.screenshot({ path: join(output, 'phone.png') });
   await chooseTeam(mobile, secondTeam);
   await crawl(mobile);
   await expect(checkPanel(mobile)).toHaveCount(0);

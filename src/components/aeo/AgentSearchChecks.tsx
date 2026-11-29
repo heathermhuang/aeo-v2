@@ -1,5 +1,6 @@
 'use client';
 
+import { ArrowUpRight, ChevronDown, Plus, ShieldCheck } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type {
   SearchOverview,
@@ -43,6 +44,15 @@ const outcomeLabels: Record<ReturnType<typeof reviewOutcome>, string> = {
   gap: 'Evidence gap',
 };
 const date = (value: string) => new Date(value).toLocaleString();
+const shortDate = (value: string) =>
+  new Date(value).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  });
 const lines = (value: string) =>
   value
     .split('\n')
@@ -77,6 +87,11 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
   const [view, setView] = useState<'baseline' | 'recheck'>();
   const mounted = useRef(false);
   const busyNow = useRef(false);
+  const editorHeading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (view) editorHeading.current?.focus();
+  }, [view]);
 
   async function refresh() {
     const result: SearchOverview = await api(endpoint);
@@ -84,9 +99,16 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
   }
   useEffect(() => {
     mounted.current = true;
-    refresh().catch(err => {
-      if (mounted.current) setError(err.message);
-    });
+    api(endpoint)
+      .then(async (result: SearchOverview) => {
+        if (!mounted.current) return;
+        setOverview(result);
+        if (result.runs[0])
+          await perform(async () => selectRun(await api(`${endpoint}/runs/${result.runs[0].id}`)));
+      })
+      .catch(err => {
+        if (mounted.current) setError(err.message);
+      });
     return () => {
       mounted.current = false;
     };
@@ -117,13 +139,12 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
   }
 
   async function selectRun(selected: SearchRun) {
+    const prior: SearchRun | undefined = selected.baselineId
+      ? await api(`${endpoint}/runs/${selected.baselineId}`)
+      : undefined;
     if (!mounted.current) return;
+    setBaseline(prior);
     setRun(selected);
-    setBaseline(undefined);
-    if (selected.baselineId) {
-      const prior: SearchRun = await api(`${endpoint}/runs/${selected.baselineId}`);
-      if (mounted.current) setBaseline(prior);
-    }
   }
 
   async function continueRun(current: SearchRun) {
@@ -172,345 +193,434 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
   const frozen = Boolean(overview?.runs.some(candidate => candidate.baselineId === run?.id));
 
   return (
-    <section
-      className={`${styles.setup} ${styles.agentSearch}`}
-      aria-labelledby="agent-search-title"
-    >
-      <div className={styles.sectionHeading}>
-        <h3 id="agent-search-title">Agent search checks</h3>
-      </div>
-      <p>
-        Review the first three passages from this website’s search endpoint against your expected
-        facts.
-      </p>
-      {error && (
-        <p role="alert" className={styles.error}>
-          {error}
-        </p>
-      )}
-      {notice && <p role="status">{notice}</p>}
-      {overview && (
-        <p>
-          <strong>{overview.hostname}</strong> ·{' '}
-          {overview.canCollect
-            ? overview.proof?.verifiedAt
-              ? 'DNS verified'
-              : 'DNS verification required'
-            : 'Collection paused'}
-        </p>
-      )}
-      {overview?.canManage && overview.canCollect && (
-        <details className={styles.searchGroup} open={!overview.proof?.verifiedAt || undefined}>
-          <summary>Hostname verification</summary>
-          <p>Keep the TXT record in place. AEO checks it before each search request.</p>
-          {proofValue && (
-            <dl>
-              <dt>TXT name</dt>
-              <dd>
-                <code>{overview.proof?.name}</code>
-              </dd>
-              <dt>TXT value</dt>
-              <dd>
-                <code>{proofValue}</code>
-              </dd>
-            </dl>
+    <section className={styles.agentSearch} aria-labelledby="agent-search-title">
+      <header className={styles.searchHeader}>
+        <div>
+          <h2 id="agent-search-title">Agent search checks</h2>
+          {overview && (
+            <div className={styles.searchSite}>
+              <span>{overview.hostname}</span>
+              <span
+                className={styles.searchDns}
+                data-active={overview.canCollect && Boolean(overview.proof?.verifiedAt)}
+              >
+                <span aria-hidden="true" />
+                {overview.canCollect
+                  ? overview.proof?.verifiedAt
+                    ? 'DNS verified'
+                    : 'DNS verification required'
+                  : 'Collection paused'}
+              </span>
+            </div>
           )}
+        </div>
+        {canRun && !draft && !view && (
+          <div className={styles.searchHeaderActions}>
+            {canRecheck && (
+              <button
+                type="button"
+                className={styles.searchQuiet}
+                disabled={busy}
+                onClick={() => setView('baseline')}
+              >
+                New baseline
+              </button>
+            )}
+            <button
+              type="button"
+              className={styles.searchNew}
+              disabled={busy}
+              onClick={() => setView(canRecheck ? 'recheck' : 'baseline')}
+            >
+              {canRecheck ? <ArrowUpRight size={16} /> : <Plus size={16} />}
+              {canRecheck
+                ? 'Record correction and recheck'
+                : overview?.runs.length
+                  ? 'New baseline'
+                  : 'Set up a baseline'}
+            </button>
+          </div>
+        )}
+      </header>
+      <div className={styles.searchBody}>
+        {error && (
+          <p role="alert" className={styles.searchMessage}>
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p role="status" className={styles.searchMessage}>
+            {notice}
+          </p>
+        )}
+        {overview && (overview.runs.length > 0 || (overview.canManage && overview.canCollect)) && (
+          <div className={styles.searchToolbar}>
+            {overview.runs.length > 0 && (
+              <label className={styles.searchHistory}>
+                Saved checks
+                <select
+                  value={run?.id ?? ''}
+                  disabled={busy}
+                  onChange={event => {
+                    const id = event.target.value;
+                    setView(undefined);
+                    if (!id) {
+                      setRun(undefined);
+                      setBaseline(undefined);
+                      return;
+                    }
+                    void perform(async () => selectRun(await api(`${endpoint}/runs/${id}`)));
+                  }}
+                >
+                  <option value="">Choose a saved check</option>
+                  {overview.runs.map(item => (
+                    <option key={item.id} value={item.id}>
+                      {item.baselineId ? 'Recheck' : 'Baseline'} · {shortDate(item.createdAt)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {overview.canManage && overview.canCollect && (
+              <details
+                className={styles.searchDnsEditor}
+                open={!overview.proof?.verifiedAt || undefined}
+              >
+                <summary>
+                  <ShieldCheck size={16} /> Hostname verification <ChevronDown size={15} />
+                </summary>
+                <div className={styles.searchDnsContent}>
+                  <p>Keep the TXT record in place so AEO can verify it before each request.</p>
+                  {proofValue && (
+                    <dl>
+                      <dt>TXT name</dt>
+                      <dd>
+                        <code>{overview.proof?.name}</code>
+                      </dd>
+                      <dt>TXT value</dt>
+                      <dd>
+                        <code>{proofValue}</code>
+                      </dd>
+                    </dl>
+                  )}
+                  <div className={styles.searchActions}>
+                    <button
+                      type="button"
+                      className={styles.secondary}
+                      disabled={busy}
+                      onClick={() =>
+                        perform(async () => {
+                          const record = await post('challenge');
+                          if (mounted.current) setProofValue(record.value);
+                          await refresh();
+                        })
+                      }
+                    >
+                      {overview.proof?.verifiedAt
+                        ? 'Replace DNS challenge'
+                        : 'Create DNS challenge'}
+                    </button>
+                    {overview.proof && (
+                      <button
+                        type="button"
+                        className={styles.primary}
+                        disabled={busy}
+                        onClick={() =>
+                          perform(async () => {
+                            await post('verify');
+                            if (mounted.current) setProofValue('');
+                            await refresh();
+                          })
+                        }
+                      >
+                        Verify TXT record
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </details>
+            )}
+          </div>
+        )}
+
+        {canRun && view && !draft && (
+          <div className={styles.searchEditor}>
+            <div className={styles.searchEditorHeading}>
+              <h3 ref={editorHeading} tabIndex={-1}>
+                {view === 'baseline' ? 'New baseline' : 'Record a published correction'}
+              </h3>
+              <button
+                type="button"
+                className={styles.searchQuiet}
+                disabled={busy}
+                onClick={() => setView(undefined)}
+              >
+                Close setup
+              </button>
+            </div>
+            {view === 'baseline' ? (
+              <BaselineForm key="baseline" busy={busy} launch={launch} />
+            ) : (
+              run && <RecheckForm key={run.id} run={run} busy={busy} launch={launch} />
+            )}
+          </div>
+        )}
+        {draft && canRun && (
           <div className={styles.searchActions}>
             <button
               type="button"
-              className={styles.secondary}
+              className={styles.primary}
               disabled={busy}
-              onClick={() =>
-                perform(async () => {
-                  const record = await post('challenge');
-                  if (mounted.current) setProofValue(record.value);
-                  await refresh();
-                })
-              }
+              onClick={() => launch(draft)}
             >
-              {overview.proof?.verifiedAt ? 'Replace DNS challenge' : 'Create DNS challenge'}
+              Retry run request
             </button>
-            {overview.proof && (
-              <button
-                type="button"
-                className={styles.primary}
-                disabled={busy}
-                onClick={() =>
-                  perform(async () => {
-                    await post('verify');
-                    if (mounted.current) setProofValue('');
-                    await refresh();
-                  })
-                }
-              >
-                Verify TXT record
-              </button>
-            )}
+            <button
+              type="button"
+              className={styles.searchQuiet}
+              disabled={busy}
+              onClick={() => {
+                setDraft(undefined);
+                setView(undefined);
+              }}
+            >
+              Close request
+            </button>
           </div>
-        </details>
-      )}
+        )}
 
-      {overview?.runs.length ? (
-        <label>
-          Saved checks
-          <select
-            aria-label="Saved checks"
-            value={run?.id ?? ''}
-            disabled={busy}
-            onChange={event => {
-              const id = event.target.value;
-              setView(undefined);
-              if (!id) {
-                setRun(undefined);
-                setBaseline(undefined);
-                return;
-              }
-              void perform(async () => selectRun(await api(`${endpoint}/runs/${id}`)));
-            }}
+        {!run && !view && !draft && overview?.enrolled && (
+          <p className={styles.searchEmpty}>
+            {overview.runs.length
+              ? 'Choose a saved check to see its evidence.'
+              : overview.canCollect && !overview.proof?.verifiedAt
+                ? 'Verify the hostname to start checking its search results.'
+                : 'A baseline captures the first three passages for each approved question.'}
+          </p>
+        )}
+        {run && !view && (
+          <div
+            className={styles.searchReport}
+            aria-label={run.baselineId ? 'Recheck report' : 'Baseline report'}
           >
-            <option value="">Choose a saved check</option>
-            {overview.runs.map(item => (
-              <option key={item.id} value={item.id}>
-                {item.baselineId ? 'Recheck' : 'Baseline'} · {date(item.createdAt)}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-
-      {canRun && !draft && (
-        <div className={styles.searchActions}>
-          <button
-            type="button"
-            className={styles.secondary}
-            disabled={busy}
-            onClick={() => setView('baseline')}
-          >
-            Set up a baseline
-          </button>
-          {canRecheck && (
-            <button
-              type="button"
-              className={styles.secondary}
-              disabled={busy}
-              onClick={() => setView('recheck')}
-            >
-              Record correction and recheck
-            </button>
-          )}
-          {view && (
-            <button
-              type="button"
-              className={styles.secondary}
-              disabled={busy}
-              onClick={() => setView(undefined)}
-            >
-              Close setup
-            </button>
-          )}
-        </div>
-      )}
-      {draft && canRun && (
-        <div className={styles.searchActions}>
-          <button
-            type="button"
-            className={styles.primary}
-            disabled={busy}
-            onClick={() => launch(draft)}
-          >
-            Retry run request
-          </button>
-          <button
-            type="button"
-            className={styles.secondary}
-            disabled={busy}
-            onClick={() => {
-              setDraft(undefined);
-              setView(undefined);
-            }}
-          >
-            Close request
-          </button>
-        </div>
-      )}
-      {canRun && !draft && view === 'baseline' && (
-        <BaselineForm key="baseline" busy={busy} launch={launch} />
-      )}
-      {canRun && !draft && view === 'recheck' && run && (
-        <RecheckForm key={run.id} run={run} busy={busy} launch={launch} />
-      )}
-
-      {run && (
-        <div
-          className={styles.searchGroup}
-          aria-label={run.baselineId ? 'Recheck report' : 'Baseline report'}
-        >
-          <h4>
-            {run.baselineId ? 'Recheck' : 'Baseline'} · {date(run.createdAt)}
-          </h4>
-          {run.change && (
-            <div className={styles.searchGroup}>
-              <strong>Published correction</strong>
-              <p>{run.change.page}</p>
-              {'quote' in run.change.evidence ? (
-                <blockquote>{run.change.evidence.quote}</blockquote>
-              ) : (
-                <p>The corrected page was absent from the baseline’s top three.</p>
+            {canRun &&
+              (run.remaining > 0 ||
+                run.receipts.some(r => r.state === 'interrupted' && !r.observedAt)) && (
+                <button
+                  type="button"
+                  className={styles.primary}
+                  disabled={busy}
+                  onClick={() => perform(() => continueRun(run))}
+                >
+                  {busy ? 'Running check…' : 'Resume check'}
+                </button>
               )}
-              <p>{run.change.fix}</p>
-              <p>
-                Published {date(run.change.publishedAt)}.{' '}
-                {run.change.freshness === 'confirmed'
-                  ? `Index and cache refresh confirmed by reviewer on ${date(run.change.observedAt!)}.`
-                  : 'Index or cache freshness unconfirmed.'}{' '}
-                {run.change.freshnessEvidence}
-              </p>
-              {run.change.revisionReason && (
-                <p>Expectations changed. {run.change.revisionReason}</p>
-              )}
-            </div>
-          )}
-          {canRun &&
-            (run.remaining > 0 ||
-              run.receipts.some(r => r.state === 'interrupted' && !r.observedAt)) && (
-              <button
-                type="button"
-                className={styles.primary}
-                disabled={busy}
-                onClick={() => perform(() => continueRun(run))}
-              >
-                {busy ? 'Running check…' : 'Resume check'}
-              </button>
-            )}
-          {run.receipts.map(receipt => {
-            const question = run.questions[receipt.position];
-            const prior = baseline?.receipts[receipt.position];
-            return (
-              <article key={receipt.position} className={styles.searchGroup}>
-                <h4>{question.query}</h4>
-                <p>
-                  {receiptLabels[receipt.state]}
-                  {receipt.status && ` · HTTP ${receipt.status}`}
-                  {receipt.observedAt && ` · ${date(receipt.observedAt)}`}
-                </p>
-                {['retrieved', 'no_results'].includes(receipt.state) && (
-                  <strong>{outcomeLabels[reviewOutcome(receipt)]}</strong>
-                )}
-                {prior && run.change && (
-                  <>
-                    <p>
-                      <strong>{compareSearchReceipts(prior, receipt, run.change)}</strong> · Before{' '}
-                      {outcomeLabels[reviewOutcome(prior)].toLowerCase()} · After{' '}
-                      {outcomeLabels[reviewOutcome(receipt)].toLowerCase()}
-                    </p>
-                    {compareSearchFacts(prior, receipt, run.change).length > 1 && (
-                      <ul aria-label="Changes by expected fact">
-                        {compareSearchFacts(prior, receipt, run.change).map((outcome, index) => (
+            {run.receipts.map(receipt => {
+              const question = run.questions[receipt.position];
+              const prior = baseline?.receipts[receipt.position];
+              const comparison =
+                prior && run.change ? compareSearchReceipts(prior, receipt, run.change) : undefined;
+              const changes =
+                prior && run.change ? compareSearchFacts(prior, receipt, run.change) : [];
+              const outcomeTone =
+                comparison === 'Improvement'
+                  ? 'positive'
+                  : comparison?.includes('regression') || comparison === 'Regression'
+                    ? 'caution'
+                    : 'neutral';
+              return (
+                <article key={receipt.position} className={styles.searchQuestion}>
+                  <div className={styles.searchQuestionHeading}>
+                    <h3>{question.query}</h3>
+                    {comparison && (
+                      <span data-tone={outcomeTone} className={styles.searchOutcome}>
+                        {outcomeTone === 'positive' && (
+                          <ArrowUpRight size={16} aria-hidden="true" />
+                        )}
+                        {comparison}
+                      </span>
+                    )}
+                  </div>
+                  <div className={styles.searchEvidenceGrid} data-paired={Boolean(prior)}>
+                    {prior && baseline && (
+                      <SearchEvidence
+                        label="Baseline"
+                        receipt={prior}
+                        question={baseline.questions[prior.position]}
+                      />
+                    )}
+                    <SearchEvidence
+                      label={run.baselineId ? 'Recheck' : 'Baseline'}
+                      receipt={receipt}
+                      question={question}
+                    />
+                  </div>
+                  {changes.length > 1 && (
+                    <details className={styles.searchDisclosure}>
+                      <summary>
+                        Changes by expected fact <ChevronDown size={16} />
+                      </summary>
+                      <ul>
+                        {changes.map((outcome, index) => (
                           <li key={index}>
                             {question.facts[index].fact} · {outcome}
                           </li>
                         ))}
                       </ul>
-                    )}
-                    <details>
-                      <summary>Baseline evidence</summary>
-                      <SearchEvidence
-                        receipt={prior}
-                        question={baseline!.questions[prior.position]}
-                      />
                     </details>
-                  </>
-                )}
-                <SearchEvidence receipt={receipt} question={question} />
-                {overview?.canManage &&
-                  !frozen &&
-                  ['retrieved', 'no_results'].includes(receipt.state) && (
-                    <ReviewForm
-                      key={`${run.id}/${receipt.position}/${receipt.reviewedAt}`}
-                      receipt={receipt}
-                      question={question}
-                      busy={busy}
-                      save={facts =>
-                        perform(async () => {
-                          const saved = await post('review', {
-                            runId: run.id,
-                            position: receipt.position,
-                            facts,
-                          });
-                          if (mounted.current) setRun(saved);
-                        })
-                      }
-                    />
                   )}
-              </article>
-            );
-          })}
-        </div>
-      )}
+                  {overview?.canManage &&
+                    !frozen &&
+                    ['retrieved', 'no_results'].includes(receipt.state) && (
+                      <ReviewForm
+                        key={`${run.id}/${receipt.position}/${receipt.reviewedAt}`}
+                        receipt={receipt}
+                        question={question}
+                        busy={busy}
+                        save={facts =>
+                          perform(async () => {
+                            const saved = await post('review', {
+                              runId: run.id,
+                              position: receipt.position,
+                              facts,
+                            });
+                            if (mounted.current) setRun(saved);
+                          })
+                        }
+                      />
+                    )}
+                </article>
+              );
+            })}
+            {run.change && (
+              <details className={styles.searchDisclosure}>
+                <summary>
+                  Published correction <ChevronDown size={16} />
+                </summary>
+                <div className={styles.searchCorrection}>
+                  <p>
+                    <strong>{run.change.fix}</strong>
+                  </p>
+                  <p>{run.change.page}</p>
+                  {'quote' in run.change.evidence ? (
+                    <blockquote>“{run.change.evidence.quote}”</blockquote>
+                  ) : (
+                    <p>The corrected page was absent from the baseline’s top three.</p>
+                  )}
+                  <p>Published {date(run.change.publishedAt)}</p>
+                  <p>
+                    {run.change.freshness === 'confirmed'
+                      ? `Reviewer confirmed index and cache refresh on ${date(run.change.observedAt!)}.`
+                      : 'Index or cache freshness unconfirmed.'}{' '}
+                    {run.change.freshnessEvidence}
+                  </p>
+                  {run.change.revisionReason && (
+                    <p>Expectations changed. {run.change.revisionReason}</p>
+                  )}
+                </div>
+              </details>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
 
 function SearchEvidence({
+  label,
   receipt,
   question,
 }: {
+  label: string;
   receipt: SearchReceipt;
   question: SearchQuestion;
 }) {
+  const observed = ['retrieved', 'no_results'].includes(receipt.state);
+  const outcome = reviewOutcome(receipt);
   return (
-    <>
-      <ul>
+    <section
+      className={styles.searchEvidence}
+      aria-label={label + ' evidence'}
+      data-outcome={outcome}
+    >
+      <div className={styles.searchEvidenceMeta}>
+        <span>{label}</span>
+        {receipt.observedAt && (
+          <time dateTime={receipt.observedAt}>{shortDate(receipt.observedAt)}</time>
+        )}
+      </div>
+      <h4>{observed ? outcomeLabels[outcome] : receiptLabels[receipt.state]}</h4>
+      <ul className={styles.searchFacts}>
         {question.facts.map((fact, index) => {
           const review = receipt.review?.[index];
           return (
             <li key={index}>
-              {fact.fact}
-              {fact.qualifier && <> · {fact.qualifier}</>}
-              {review && (
-                <>
-                  <div>
-                    <strong>{verdicts[review.verdict]}</strong> {review.note}
-                  </div>
-                  {review.evidence.map((e, i) => (
-                    <blockquote key={i}>
-                      Rank {e.rank} · “{e.quote}”
-                    </blockquote>
-                  ))}
-                </>
+              {review?.evidence.map((e, i) => (
+                <figure className={styles.searchQuote} key={i}>
+                  <blockquote>“{e.quote}”</blockquote>
+                  <figcaption>
+                    Rank {e.rank} · {verdicts[review.verdict]}
+                  </figcaption>
+                </figure>
+              ))}
+              <p className={styles.searchFact}>
+                {fact.fact}
+                {fact.qualifier && ` · ${fact.qualifier}`}
+              </p>
+              {review && !review.evidence.length && (
+                <p className={styles.searchFactVerdict}>{verdicts[review.verdict]}</p>
               )}
+              {review?.note && <p>{review.note}</p>}
             </li>
           );
         })}
       </ul>
-      <details>
-        <summary>Approved source mappings</summary>
-        <ul>
-          {question.sources.map(source => (
-            <li key={source.canonical}>
-              {source.canonical}
-              {source.aliases.map(alias => (
-                <div key={alias}>
-                  <code>{alias}</code>
-                </div>
-              ))}
-            </li>
-          ))}
-        </ul>
-      </details>
-      {receipt.passages.map(p => (
-        <details className={styles.searchExcerpt} key={p.rank}>
-          <summary>
-            Rank {p.rank} · {p.reference}
-          </summary>
+      <details className={styles.searchDisclosure}>
+        <summary>
+          Retrieval details
+          <ChevronDown size={16} />
+        </summary>
+        <div className={styles.searchSources}>
           <p>
-            {p.canonical ? p.canonical : 'Source has no approved mapping'}
-            {p.truncated && ' · Excerpt shortened'}
+            {receiptLabels[receipt.state]}
+            {receipt.status && ` · HTTP ${receipt.status}`}
           </p>
-          <pre className={styles.answerBody}>{p.excerpt || 'Empty passage'}</pre>
-        </details>
-      ))}
-    </>
+          {receipt.passages.map(p => (
+            <details className={styles.searchDisclosure} key={p.rank}>
+              <summary>
+                <span>
+                  Rank {p.rank} · {p.reference}
+                </span>
+                <ChevronDown size={16} />
+              </summary>
+              <p>
+                {p.canonical || 'Source has no approved mapping'}
+                {p.truncated && ' · Excerpt shortened'}
+              </p>
+              <pre className={styles.answerBody}>{p.excerpt || 'Empty passage'}</pre>
+            </details>
+          ))}
+          <details className={styles.searchDisclosure}>
+            <summary>
+              Approved source mappings <ChevronDown size={16} />
+            </summary>
+            <ul>
+              {question.sources.map(source => (
+                <li key={source.canonical}>
+                  {source.canonical}
+                  {source.aliases.map(alias => (
+                    <div key={alias}>
+                      <code>{alias}</code>
+                    </div>
+                  ))}
+                </li>
+              ))}
+            </ul>
+          </details>
+        </div>
+      </details>
+    </section>
   );
 }
 
@@ -732,8 +842,10 @@ function ReviewForm({
     );
   }
   return (
-    <details>
-      <summary>{receipt.review ? 'Edit fact review' : 'Review expected facts'}</summary>
+    <details className={styles.searchDisclosure}>
+      <summary>
+        {receipt.review ? 'Edit fact review' : 'Review expected facts'} <ChevronDown size={16} />
+      </summary>
       <form className={styles.searchGroup} onSubmit={submit}>
         <p>
           Read the three excerpts together. Mark a fact present only when approved sources support
@@ -838,7 +950,6 @@ function RecheckForm({
   }
   return (
     <form className={styles.searchGroup} onSubmit={submit}>
-      <h4>Record a published correction</h4>
       <label>
         Baseline question
         <select

@@ -956,6 +956,9 @@ export default function AeoApp() {
           )}
           {report && view === 'crawl' && (
             <>
+              {selected?.workspaceId === workspaceId && (
+                <AgentSearchChecks key={workspaceId + '/' + siteId} siteId={siteId} api={api} />
+              )}
               <section className={styles.pageIntro}>
                 <h2>Can AI reach your important pages?</h2>
                 <p>
@@ -963,9 +966,6 @@ export default function AeoApp() {
                   training, or an answer citation.
                 </p>
               </section>
-              {selected?.workspaceId === workspaceId && (
-                <AgentSearchChecks key={workspaceId + '/' + siteId} siteId={siteId} api={api} />
-              )}
               <div className={styles.metrics}>
                 <Metric
                   title="AI-identified requests"
