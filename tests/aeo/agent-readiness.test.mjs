@@ -84,15 +84,18 @@ test('normalizes a public site and rejects credentials, private labels, IP liter
 
 test('REST, MCP, and A2A invoke the same bounded scanner and retain existing private auth guards',async()=>{
   const original=globalThis.fetch;
-  let requests=0, forceFailure=false;
+  let requests=0, upstreamStatus=200;
   globalThis.fetch=async (url,options)=>{
     requests++;
     assert.equal(url,'https://isitagentready.com/api/scan');
-    assert.equal(options.redirect,'error');
+    assert.equal(options.redirect,'manual');
     assert.deepEqual(JSON.parse(options.body),{url:base+'/'});
     assert.equal(options.headers.authorization,undefined);
     assert.equal(options.headers.cookie,undefined);
-    return Response.json(forceFailure?{error:'upstream failed'}:successfulResult,{status:forceFailure?503:200});
+    return Response.json(upstreamStatus===200?successfulResult:{error:'upstream failed'},{
+      status:upstreamStatus,
+      headers:upstreamStatus===302?{location:'https://elsewhere.example/'}:{},
+    });
   };
   try{
     const init=await (await post('/mcp',rpc('initialize',{protocolVersion:'2025-06-18'}))).json();
@@ -109,7 +112,10 @@ test('REST, MCP, and A2A invoke the same bounded scanner and retain existing pri
     assert.equal((await post('/api/aeo/login',{email:'example@gmail.com'},{origin:'https://elsewhere.example'})).status,403);
     assert.equal((await dispatch('/api/agent-readiness/scan',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({url:base})},{...env,AEO_READINESS_RATE:{limit:async()=>({success:false})}})).status,429);
     assert.equal(requests,3);
-    forceFailure=true;
+    upstreamStatus=302;
+    assert.equal((await post('/api/agent-readiness/scan',{url:base})).status,503);
+    assert.equal(requests,4);
+    upstreamStatus=503;
     assert.equal((await post('/api/agent-readiness/scan',{url:base})).status,503);
   }finally{globalThis.fetch=original;}
 });
