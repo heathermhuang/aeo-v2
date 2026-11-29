@@ -1,4 +1,8 @@
-import { boundedJson, ReadinessError, scanReadiness } from '../../src/lib/aeo/edge-readiness-scan.mjs';
+import {
+  agentSearchDocsHtml, agentSearchDocsMarkdown, agentSearchHtmlMeta, agentSearchMarkdown,
+  indexPublicDocuments, searchDocsPath, searchPath, servePublicSearch,
+} from '../../src/lib/aeo/edge-agent-search.mjs';
+import { boundedJson, ReadinessError, readinessRepairMarkdown, scanReadiness } from '../../src/lib/aeo/edge-readiness-scan.mjs';
 import { readinessHtml, readinessScript } from './readiness-page.mjs';
 
 const base = 'https://aeo.io';
@@ -28,7 +32,7 @@ export const readinessLinks = [
   `<${aiCatalogPath}>; rel="ai-catalog"; type="application/json"`,
 ].join(', ');
 
-export const readinessHead = `<link rel="ai-catalog" href="${aiCatalogPath}"><script type="module" src="${scriptPath}"></script>`;
+export const readinessHead = `<link rel="ai-catalog" href="${aiCatalogPath}">${agentSearchHtmlMeta}<script type="module" src="${scriptPath}"></script>`;
 export const readinessFooter = '<a href="/agent-readiness">Agent readiness check</a>';
 
 const skills = `---
@@ -54,11 +58,16 @@ Scan a public website for agent discovery, content access, crawler policy, and p
 - [Read the API description](${base}${openapiPath})
 - [Discover agent interfaces](${base}${aiCatalogPath})
 - [Read the repair skill](${base}${skillPath})
+- [Search AEO.io for agents](${base}${searchDocsPath})
 
 AEO uses Cloudflare Agent Readiness for the observed level. AEO organizes the checks and points to public protocol documentation. Only public, credential-free HTTPS URLs are accepted.
 
 Agent readiness measures public technical capabilities. In the AEO workspace, search checks help verified site owners review ranked passages and compare a correction after fresh indexing.
 `;
+
+const checkerMarkdown = pageMarkdown + '\n## Repair guidance\n\n' + readinessRepairMarkdown() + '\n';
+const publicPages = { '/': pageMarkdown, [uiPath]: checkerMarkdown, [searchDocsPath]: agentSearchDocsMarkdown };
+const publicSearchIndex = indexPublicDocuments({ ...publicPages, [skillPath]: skills });
 
 const inputSchema = {
   type: 'object', properties: { url: { type: 'string', description: 'Public HTTPS URL without credentials or query parameters.' } },
@@ -152,7 +161,7 @@ export function wantsMarkdown(accept) {
 }
 
 const publicResources = new Set([
-  '/robots.txt','/sitemap.xml','/llms.txt',uiPath,scriptPath,catalogPath,mcpCardPath,
+  '/robots.txt','/sitemap.xml','/llms.txt',uiPath,scriptPath,catalogPath,mcpCardPath,searchPath,searchDocsPath,
   '/.well-known/mcp.json',a2aCardPath,skillsPath,skillPath,aiCatalogPath,openapiPath,'/.well-known/did.json',
 ]);
 const endpoints = new Set([apiPath,'/mcp','/a2a']);
@@ -209,6 +218,7 @@ async function protocol(path,data,request,env){
 
 export async function handleReadiness(request,env,path){
   const markdown = 'text/markdown; charset=utf-8';
+  if (path === searchPath) return servePublicSearch(request, publicSearchIndex);
   if (endpoints.has(path)) {
     if (request.method !== 'POST') return json({error:'Use POST.'},405,{allow:'POST'});
     const origin=request.headers.get('origin');
@@ -226,12 +236,14 @@ export async function handleReadiness(request,env,path){
     }
   }
   if (!['GET','HEAD'].includes(request.method)) return json({error:'Use GET or HEAD.'},405,{allow:'GET, HEAD'});
-  if(path==='/'||path==='/llms.txt') return resource(request,pageMarkdown,markdown,{
+  if(path==='/'||path==='/llms.txt') return resource(request,path==='/' ? agentSearchMarkdown(pageMarkdown) : pageMarkdown,markdown,{
     link:readinessLinks,vary:'Accept',...(path==='/'?{'cache-control':'private, no-store'}:{}),
   });
-  if(path===uiPath) {
-    if(wantsMarkdown(request.headers.get('accept'))) return resource(request,pageMarkdown,markdown,{vary:'Accept',link:readinessLinks});
-    return resource(request,readinessHtml,'text/html; charset=utf-8',{vary:'Accept',link:readinessLinks,
+  if(path===uiPath || path===searchDocsPath) {
+    if(wantsMarkdown(request.headers.get('accept'))) {
+      return resource(request,agentSearchMarkdown(publicPages[path]),markdown,{vary:'Accept',link:readinessLinks});
+    }
+    return resource(request,path === uiPath ? readinessHtml : agentSearchDocsHtml,'text/html; charset=utf-8',{vary:'Accept',link:readinessLinks,
       'content-security-policy':"default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     });
   }
@@ -239,7 +251,7 @@ export async function handleReadiness(request,env,path){
   if(path==='/robots.txt') return resource(request,
     `User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=no\nAllow: /\nDisallow: /api/\nAllow: /api/agent-readiness/\n\nSitemap: ${base}/sitemap.xml\nAgentmap: ${base}${aiCatalogPath}\n`,'text/plain; charset=utf-8');
   if(path==='/sitemap.xml') return resource(request,
-    `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${base}/</loc></url><url><loc>${base}${uiPath}</loc></url></urlset>\n`,
+    `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.keys(publicPages).map(path => `<url><loc>${base}${path}</loc></url>`).join('')}</urlset>\n`,
     'application/xml; charset=utf-8');
   if(path===catalogPath) return document(request,apiCatalog,'application/linkset+json');
   if(path===mcpCardPath||path==='/.well-known/mcp.json') return document(request,mcpCard);

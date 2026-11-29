@@ -46,3 +46,20 @@ After deployment, run the official scanner against `https://aeo.io`. Verify
 the actual Level and scored checks. Exercise a scan through the web form and
 through the public REST, MCP, and A2A interfaces. Confirm the ordinary homepage
 and health still respond and that cross-origin private requests are rejected.
+
+### Search for Agents
+
+AEO publishes its public search endpoint at `/.well-known/search`. It accepts
+GET with a `q` parameter and HTTP QUERY with a plain-text or JSON query.
+It returns ranked excerpts as Markdown and advertises the search endpoint on
+public HTML pages and their negotiated Markdown versions. The index comes
+from the same public page and guide content published by the Worker.
+
+The retrieval index is local to the edge deployment and requires no external
+search service. Its source list contains only public content. The endpoint
+does not fetch target URLs or read private workspaces. Search requests are
+bounded and responses use `Cache-Control: no-store`.
+
+After deployment, check a relevant query, a query with no matches, the
+discovery metadata, and the official scanner's Search for Agents result.
+Run the standard scored readiness checks in the same audit.
