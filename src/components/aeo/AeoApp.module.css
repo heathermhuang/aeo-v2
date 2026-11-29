@@ -1254,3 +1254,77 @@
     align-items: center;
   }
 }
+
+.agentSearch {
+  overflow-wrap: anywhere;
+}
+.agentSearch h4 {
+  font-size: 15px;
+}
+.agentSearch dt {
+  font-weight: 600;
+}
+.agentSearch dd {
+  margin: 0 0 8px;
+}
+.searchGroup,
+.searchFields {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.searchGroup {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.searchFields {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+}
+.searchFields legend {
+  padding: 0 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.searchActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.agentSearch button {
+  justify-self: start;
+  min-height: 44px;
+}
+.agentSearch summary {
+  cursor: pointer;
+  padding: 9px 0;
+  min-height: 40px;
+}
+.agentSearch ul {
+  margin: 0;
+  padding-left: 22px;
+}
+.agentSearch li + li {
+  margin-top: 9px;
+}
+.agentSearch blockquote {
+  margin: 8px 0;
+  padding: 3px 10px;
+  border-left: 2px solid var(--line);
+}
+.searchExcerpt {
+  border-bottom: 1px solid var(--line);
+}
+.searchExcerpt pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.searchCheckbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agentSearch .searchCheckbox input {
+  width: auto;
+}

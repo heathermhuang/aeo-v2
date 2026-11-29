@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import styles from './AeoApp.module.css';
+import AgentSearchChecks from './AgentSearchChecks';
 import PublicStart, { PENDING_SITE, type StartDraft } from './PublicStart';
 type View = 'overview' | 'answers' | 'crawl' | 'traffic' | 'connect' | 'members';
 const nav = [
@@ -962,6 +963,9 @@ export default function AeoApp() {
                   training, or an answer citation.
                 </p>
               </section>
+              {selected?.workspaceId === workspaceId && (
+                <AgentSearchChecks key={workspaceId + '/' + siteId} siteId={siteId} api={api} />
+              )}
               <div className={styles.metrics}>
                 <Metric
                   title="AI-identified requests"

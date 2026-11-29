@@ -34,10 +34,13 @@ export async function publicCrawlerProbe(
   hostname: string,
   path: string,
   checkId: string,
-  readBody: boolean | 'html' = false,
+  readBody: boolean | 'html' | 'markdown' = false,
+  beforeRequest?: () => Promise<void>,
 ): Promise<PublicProbeResult> {
   // Keep robots diagnostics at 256 KiB; public HTML pages have their own bounded budget.
   const bodyLimit = readBody === 'html' ? 2 * 1024 * 1024 : 262144;
+  const markdown = readBody === 'markdown';
+  const deadline = Date.now() + 12000;
   let url = probeUrl(hostname, path);
   for (let redirects = 0; redirects <= 3; redirects++) {
     const resolver = new Resolver({ timeout: 2000, tries: 1 });
@@ -47,6 +50,9 @@ export async function publicCrawlerProbe(
     if (!addresses.length || addresses.some(address => !isPublicProbeAddress(address)))
       throw new LiekanError('域名解析结果不适合公共页面检查', 400);
     const address = ipaddr.process(addresses[0]).toString();
+    if (beforeRequest) await beforeRequest();
+    const remaining = markdown ? deadline - Date.now() : 10000;
+    if (remaining <= 0) throw new LiekanError('公共页面检查超时', 504, 'public-probe-timeout');
     const result = await new Promise<PublicProbeResult & { location?: string }>(
       (resolve, reject) => {
         const chunks: Buffer[] = [];
@@ -58,6 +64,7 @@ export async function publicCrawlerProbe(
             agent: false,
             maxHeaderSize: 65536,
             servername: hostname,
+            ...(markdown ? { rejectUnauthorized: true } : {}),
             family: ipaddr.process(address).kind() === 'ipv4' ? 4 : 6,
             lookup: (_host, options, callback) => {
               const family = ipaddr.process(address).kind() === 'ipv4' ? 4 : 6;
@@ -69,29 +76,44 @@ export async function publicCrawlerProbe(
               accept:
                 readBody === 'html'
                   ? 'text/html,application/xhtml+xml'
-                  : readBody
-                    ? 'text/plain'
-                    : '*/*',
+                  : markdown
+                    ? 'text/markdown'
+                    : readBody
+                      ? 'text/plain'
+                      : '*/*',
             },
           },
           response => {
             const headers: Record<string, string> = {};
-            for (const name of ['x-robots-tag', 'content-type', 'cache-control', 'cf-ray']) {
+            for (const name of [
+              'x-robots-tag',
+              'content-type',
+              'cache-control',
+              'cf-ray',
+              ...(markdown ? ['cf-mitigated'] : []),
+            ]) {
               const value = response.headers[name];
               if (value) headers[name] = String(value).slice(0, 2048);
             }
             const status = response.statusCode || 0;
             const location = response.headers.location;
+            const readMarkdown =
+              status === 200 &&
+              headers['cf-mitigated'] !== 'challenge' &&
+              /^text\/markdown(?:\s*;|$)/i.test(headers['content-type'] || '');
             const complete = () =>
               resolve({
                 path: url.pathname,
                 status,
                 headers,
-                body: readBody ? Buffer.concat(chunks).toString('utf8') : null,
+                body:
+                  readBody && (!markdown || readMarkdown)
+                    ? Buffer.concat(chunks).toString('utf8')
+                    : null,
                 redirects,
                 location,
               });
-            if (!readBody || (status >= 300 && status < 400)) {
+            if (!readBody || (status >= 300 && status < 400) || (markdown && !readMarkdown)) {
               complete();
               response.destroy();
               return;
@@ -108,13 +130,19 @@ export async function publicCrawlerProbe(
             response.on('aborted', () => reject(new LiekanError('公共页面响应未完成', 503)));
           },
         );
-        const timer = setTimeout(() => req.destroy(new Error('timeout')), 10000);
+        const timer = setTimeout(
+          () => {
+            if (markdown) reject(new LiekanError('公共页面检查超时', 504, 'public-probe-timeout'));
+            req.destroy(new Error('timeout'));
+          },
+          Math.min(10000, remaining),
+        );
         req.on('close', () => clearTimeout(timer));
         req.on('error', () => reject(new LiekanError('公共页面检查暂时失败', 503)));
         req.end();
       },
     );
-    if (result.status >= 300 && result.status < 400 && result.location) {
+    if (!markdown && result.status >= 300 && result.status < 400 && result.location) {
       if (redirects === 3) throw new LiekanError('公共页面重定向超过检查上限', 400);
       const next = new URL(result.location, url);
       url = probeUrl(hostname, next.toString());

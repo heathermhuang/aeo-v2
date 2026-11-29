@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { open, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { chromium, expect, type Page } from '@playwright/test';
+import { signup } from '../../src/lib/aeo/auth';
+import { db } from '../../src/lib/aeo/db';
+import type { IdentityMessage } from '../../src/lib/aeo/mail';
+
+const origin = 'http://127.0.0.1:3103';
+const host = 'docs.agent-search-fixture.example.com';
+const docs = 'https://' + host + '/api';
+const query = 'Which formats does the fixture API accept?';
+if (
+  !/^postgresql:\/\/[^/]+@127\.0\.0\.1:\d+\/aeo_v2_candidate$/.test(process.env.DATABASE_URL || '')
+)
+  throw new Error('The browser journey requires the isolated candidate database.');
+const output = await mkdtemp(join(tmpdir(), 'aeo-agent-search-browser-'));
+const state = join(output, 'fixture.json');
+const serverLog = await open(join(output, 'server.log'), 'w', 0o600);
+await writeFile(state, JSON.stringify({}), { mode: 0o600 });
+const fixture = resolve('tests/aeo/agent-search-network-fixture.cjs');
+const app = spawn(process.execPath, ['--require', fixture, '.next/standalone/server.js'], {
+  env: {
+    ...process.env,
+    HOSTNAME: '127.0.0.1',
+    PORT: '3103',
+    AEO_PUBLIC_URL: origin,
+    APP_SECRET: 'isolated-browser-fixture-only',
+    AEO_SIGNUP_ENABLED: 'true',
+    AEO_AGENT_SEARCH_ENABLED: 'true',
+    AEO_BROWSER_FIXTURE_FILE: state,
+  },
+  stdio: ['ignore', serverLog.fd, serverLog.fd],
+});
+process.env.AEO_SIGNUP_ENABLED = 'true';
+const secondTeam = randomUUID();
+let workspace = '';
+let user = '';
+let site = '';
+let otherSite = '';
+let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+const headers = { origin };
+
+async function crawl(page: Page) {
+  await page.getByRole('button', { name: /^Crawl( access)?$/ }).click();
+}
+const checkPanel = (page: Page) => page.getByRole('region', { name: 'Agent search checks' });
+async function openReport(page: Page, id: string) {
+  await crawl(page);
+  await checkPanel(page).getByLabel('Saved checks').selectOption(id);
+}
+
+try {
+  await expect
+    .poll(
+      async () => {
+        try {
+          return (await fetch(origin + '/api/aeo/health')).status;
+        } catch {
+          return 0;
+        }
+      },
+      { timeout: 30000 },
+    )
+    .toBe(200);
+  browser = await chromium.launch();
+  const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const email = `agent-browser-${randomUUID()}@example.com`;
+  const password = randomBytes(16).toString('hex');
+  let identity: IdentityMessage | undefined;
+  await signup({ email, workspace: 'Agent Search Browser' }, async message => {
+    identity = message;
+  });
+  assert.ok(identity);
+  const joined = await desktop.request.post(origin + '/api/aeo/identity/complete', {
+    headers,
+    data: { token: identity.token, purpose: identity.purpose, password },
+  });
+  assert.equal(joined.status(), 200);
+  const session = await (await desktop.request.get(origin + '/api/aeo/session')).json();
+  workspace = session.workspaces[0].id;
+  user = session.user.id;
+  await db.query(
+    "INSERT INTO team(team_id,name,created_at) VALUES($1,'Other Preview Team',now())",
+    [secondTeam],
+  );
+  await db.query(
+    "INSERT INTO team_user(team_user_id,team_id,user_id,role,created_at) VALUES($1,$2,$3,'team-owner',now())",
+    [randomUUID(), secondTeam, user],
+  );
+  const create = async (workspaceId: string, domain: string) => {
+    const response = await desktop.request.post(origin + '/api/aeo/sites', {
+      headers,
+      data: { workspaceId, domain },
+    });
+    assert.equal(response.status(), 201);
+    return (await response.json()).id as string;
+  };
+  site = await create(workspace, host);
+  otherSite = await create(secondTeam, 'other.agent-search-fixture.example.com');
+  await db.query(
+    'INSERT INTO aeo_agent_search_enrollment(workspace_id,website_id,hostname,enabled) VALUES($1,$2,$3,true)',
+    [workspace, site, host],
+  );
+  const page = await desktop.newPage();
+  await page.goto(origin);
+  await page.getByLabel('Team', { exact: true }).selectOption(workspace);
+  await crawl(page);
+  const panel = checkPanel(page);
+  await panel.getByRole('button', { name: 'Create DNS challenge' }).click();
+  await expect(panel.getByText('_liekan-verify.' + host)).toBeVisible();
+  const txt = await panel.locator('dd code').last().textContent();
+  assert.match(txt || '', /^liekan=/);
+  await writeFile(state, JSON.stringify({ txt, published: false }));
+  await panel.getByRole('button', { name: 'Verify TXT record' }).click();
+  await expect(panel.getByText(/DNS verified/)).toBeVisible();
+  await panel.getByRole('button', { name: 'Set up a baseline' }).click();
+  await panel.getByLabel('Approved question').fill(query);
+  await panel.getByLabel('Expected fact').fill('The API accepts two formats');
+  await panel.getByLabel('Required qualifier, if any').fill('Text or JSON');
+  await panel.getByLabel('Canonical source URL').fill(docs);
+  await panel.getByLabel('Approved source aliases, one per line').fill('docs/api/index.formats.md');
+  await panel.getByRole('button', { name: 'Run check', exact: true }).click();
+  await expect(panel.getByText('Passages retrieved', { exact: false })).toBeVisible();
+  const baseline = await panel.getByLabel('Saved checks').inputValue();
+  await panel.getByText('Review expected facts').click();
+  await panel.getByLabel('Verdict').selectOption('stale');
+  await panel.getByLabel('Exact quote from rank 1').fill('JSON only');
+  await panel.getByLabel('Review note').fill('The API also accepts text.');
+  await panel.getByRole('button', { name: 'Save fact review' }).click();
+  await expect(panel.getByText('Incorrect or stale evidence', { exact: true })).toBeVisible();
+
+  await writeFile(state, JSON.stringify({ txt, published: true }));
+  await panel.getByRole('button', { name: 'Record correction and recheck' }).click();
+  await panel.getByLabel('Corrected page').selectOption(docs);
+  await panel.getByLabel('Exact baseline quote').fill('JSON only');
+  await panel.getByLabel('What changed?').fill('Documented both supported formats.');
+  const localDateTime = (value: Date) =>
+    new Date(+value - value.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+  const available = new Date(Date.now() + 1000);
+  const publishedAt = localDateTime(available);
+  await panel.getByLabel('Published at (your local time)').fill(publishedAt);
+  await panel.getByLabel('Index and cache freshness').selectOption('confirmed');
+  await panel.getByLabel('Observed refresh at (your local time)').fill(publishedAt);
+  await panel
+    .getByLabel('What did you observe about the index or cache?')
+    .fill('Synthetic index and cache refresh completed.');
+  await expect.poll(() => Date.now() > +available).toBe(true);
+  await panel.getByRole('button', { name: 'Run check', exact: true }).click();
+  await expect(panel.getByText('Published correction')).toBeVisible();
+  const recheck = await panel.getByLabel('Saved checks').inputValue();
+  assert.notEqual(recheck, baseline);
+  await panel.getByText('Review expected facts').click();
+  await panel.getByLabel('Verdict').selectOption('present');
+  await panel.getByLabel('Exact quote from rank 1').fill('The fixture API accepts text or JSON.');
+  await panel.getByRole('button', { name: 'Save fact review' }).click();
+  await expect(panel.getByText('Improvement', { exact: true })).toBeVisible();
+  await panel.getByText('Baseline evidence', { exact: true }).click();
+  await expect(panel.getByText('Rank 1 · “JSON only”')).toBeVisible();
+  await page.screenshot({ path: join(output, 'desktop.png'), fullPage: true });
+  console.log(
+    'PASS Desktop baseline, correction and fresh synthetic recheck through the actual private app',
+  );
+
+  const phone = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    deviceScaleFactor: 2,
+    hasTouch: true,
+    storageState: await desktop.storageState(),
+  });
+  const mobile = await phone.newPage();
+  await mobile.goto(origin);
+  await mobile.getByLabel('Team', { exact: true }).selectOption(workspace);
+  await openReport(mobile, recheck);
+  await expect(checkPanel(mobile).getByText('Improvement', { exact: true })).toBeVisible();
+  assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await mobile.screenshot({ path: join(output, 'phone.png'), fullPage: true });
+  await mobile.getByLabel('Team', { exact: true }).selectOption(secondTeam);
+  await crawl(mobile);
+  await expect(checkPanel(mobile)).toHaveCount(0);
+  await expect(mobile.getByText(query, { exact: true })).toHaveCount(0);
+  await mobile.getByLabel('Team', { exact: true }).selectOption(workspace);
+  await openReport(mobile, recheck);
+  await expect(checkPanel(mobile).getByText('Improvement', { exact: true })).toBeVisible();
+  console.log('PASS Phone layout, saved report readback and workspace switching');
+  console.log('Local synthetic browser receipts saved to ' + output);
+} finally {
+  await browser?.close();
+  app.kill();
+  await serverLog.close();
+  try {
+    const sites = [site, otherSite].filter(Boolean);
+    if (sites.length) {
+      const count = (
+        await db.query(
+          'SELECT count(*)::int AS n FROM aeo_agent_search_receipt WHERE run_id IN (SELECT id FROM aeo_agent_search_run WHERE website_id=ANY($1))',
+          [sites],
+        )
+      ).rows[0].n;
+      await db.query('UPDATE aeo_agent_search_budget SET reserved=reserved-$1 WHERE scope=$2', [
+        count,
+        'installation',
+      ]);
+      await db.query('DELETE FROM aeo_agent_search_budget WHERE scope=ANY($1)', [
+        sites.map(id => 'site:' + id),
+      ]);
+      await db.query('DELETE FROM liekan_collection_policy WHERE website_id=ANY($1)', [sites]);
+      await db.query('DELETE FROM liekan_crawler_domain_verification WHERE website_id=ANY($1)', [
+        sites,
+      ]);
+      await db.query('DELETE FROM website WHERE website_id=ANY($1)', [sites]);
+    }
+    const teams = [workspace, secondTeam].filter(Boolean);
+    await db.query('DELETE FROM team_user WHERE team_id=ANY($1)', [teams]);
+    await db.query('DELETE FROM team WHERE team_id=ANY($1)', [teams]);
+    if (user) await db.query('DELETE FROM "user" WHERE user_id=$1', [user]);
+  } finally {
+    await db.end();
+  }
+}

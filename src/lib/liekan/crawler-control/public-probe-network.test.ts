@@ -119,3 +119,62 @@ it('accepts the HTML byte limit and rejects one byte beyond it', async () => {
     code: 'public-probe-body-limit',
   });
 });
+it('refuses even a same-host redirect in Markdown mode before a second request', async () => {
+  response(302, { location: '/another-search' });
+  const authorize = vi.fn();
+  expect(
+    await publicCrawlerProbe(
+      'example.com',
+      '/.well-known/search?q=test',
+      'agent-search',
+      'markdown',
+      authorize,
+    ),
+  ).toMatchObject({ status: 302, body: null, redirects: 0 });
+  expect(authorize).toHaveBeenCalledTimes(1);
+  expect(mocks.request).toHaveBeenCalledTimes(1);
+  expect(mocks.request.mock.calls[0][1].headers.accept).toBe('text/markdown');
+});
+it('bounds Markdown response bytes and reads no body from a non-Markdown response', async () => {
+  response(200, { 'content-type': 'text/markdown' }, [Buffer.alloc(262145)]);
+  await expect(
+    publicCrawlerProbe('example.com', '/.well-known/search?q=test', 'agent-search', 'markdown'),
+  ).rejects.toMatchObject({ code: 'public-probe-body-limit' });
+  response(200, { 'content-type': 'text/html' }, [Buffer.alloc(262145)]);
+  await expect(
+    publicCrawlerProbe('example.com', '/.well-known/search?q=test', 'agent-search', 'markdown'),
+  ).resolves.toMatchObject({ status: 200, body: null });
+});
+it('opens no HTTPS connection when the last-moment authorization fails', async () => {
+  await expect(
+    publicCrawlerProbe(
+      'example.com',
+      '/.well-known/search?q=test',
+      'agent-search',
+      'markdown',
+      async () => {
+        throw new Error('no access');
+      },
+    ),
+  ).rejects.toThrow('no access');
+  expect(mocks.request).not.toHaveBeenCalled();
+});
+it('does not send after the Markdown wall-clock deadline has elapsed', async () => {
+  vi.useFakeTimers();
+  try {
+    await expect(
+      publicCrawlerProbe(
+        'example.com',
+        '/.well-known/search?q=test',
+        'agent-search',
+        'markdown',
+        async () => {
+          vi.setSystemTime(Date.now() + 12001);
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'public-probe-timeout' });
+    expect(mocks.request).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
