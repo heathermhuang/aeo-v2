@@ -1,3 +1,5 @@
+import { agentSearchHtmlMeta, searchDocsPath } from '../../src/lib/aeo/edge-agent-search.mjs';
+
 export const readinessHtml = `<!doctype html>
 <html lang="en">
 <head>
@@ -7,6 +9,7 @@ export const readinessHtml = `<!doctype html>
 <meta name="description" content="Check whether AI agents can discover and use your website. Get protocol-specific repair guidance and verify your fixes.">
 <link rel="canonical" href="https://aeo.io/agent-readiness">
 <link rel="ai-catalog" href="/.well-known/ai-catalog.json">
+${agentSearchHtmlMeta}
 <script type="module" src="/agent-readiness.mjs"></script>
 <style>
 :root{color-scheme:light;font-family:system-ui,sans-serif;background:#f5f7f3;color:#172720;font-size:16px}
@@ -47,7 +50,7 @@ small,.muted{color:#48594f}.status{margin-top:1rem;min-height:1.5em}.status[data
 <p class="status" id="scan-status" role="status" aria-live="polite"></p>
 <section id="results" aria-label="Readiness results" hidden></section>
 <noscript><p>Enable JavaScript to use the form, or <a href="/openapi/agent-readiness.json">call the API</a>.</p></noscript>
-<p class="follow"><a href="/.well-known/agent-skills/improve-agent-readiness/SKILL.md">Read the repair guide</a> · <a href="/.well-known/ai-catalog.json">Discover agent interfaces</a></p>
+<p class="follow"><a href="/.well-known/agent-skills/improve-agent-readiness/SKILL.md">Read the repair guide</a> · <a href="/.well-known/ai-catalog.json">Discover agent interfaces</a> · <a href="${searchDocsPath}">Search documentation</a></p>
 </main>
 </body>
 </html>`;

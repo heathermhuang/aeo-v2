@@ -135,3 +135,70 @@ test('serves a real WebMCP tool whose execute callback invokes the public scan A
   assert.deepEqual(JSON.parse(request.body),{url:base});
   assert.equal(JSON.parse(output.content[0].text).level,5);
 });
+
+test('searches the public corpus and ranks a matching public source without exposing workspace routes',async()=>{
+ const result=await dispatch('/.well-known/search?q=How+do+I+publish+a+sitemap%3F');
+ assert.equal(result.status,200);
+ assert.match(result.headers.get('content-type'),/^text\/markdown/);
+ assert.equal(result.headers.get('accept-query'),'text/plain, application/json');
+ assert.equal(result.headers.get('cache-control'),'no-store');
+ const text=await result.text();
+ assert.match(text,/^# Search results for: "How do I publish a sitemap\?"/);
+ assert.match(text,/^## https:\/\/aeo.io\/agent-readiness \(score: /m);
+ assert.match(text,/Serve a sitemap of canonical public URLs/);
+ assert.ok(!text.includes('https://aeo.io/api/aeo/'));
+ assert.ok((text.match(/^## https:\/\/aeo.io\//gm)??[]).length<=3);
+ const none=await dispatch('/.well-known/search?q=quasarxyz-neutronxyz');
+ assert.equal(none.status,200);
+ assert.match(await none.text(),/No results found\./);
+});
+
+test('serves GET, HEAD and documented QUERY requests and rejects malformed or oversized input',async()=>{
+ const route='/.well-known/search';
+ const get=await (await dispatch(route+'?q=WebMCP')).text();
+ for(const [type,body] of [['text/plain','WebMCP\n'],['application/json','{"q":"WebMCP"}']]){
+  const reply=await dispatch(route,{method:'QUERY',headers:{'content-type':type},body});
+  assert.equal(reply.status,200);
+  assert.equal(await reply.text(),get);
+ }
+ const head=await dispatch(route+'?q=WebMCP',{method:'HEAD'});
+ assert.equal(head.status,200);
+ assert.equal(await head.text(),'');
+ assert.equal((await dispatch(route)).status,400);
+ assert.equal((await dispatch(route+'?q=robots&q=sitemap')).status,400);
+ assert.equal((await dispatch(route+'?q='+('a'.repeat(321)))).status,400);
+ assert.equal((await dispatch(route+'?q=%00sitemap')).status,400);
+ assert.equal((await dispatch(route,{method:'POST'})).status,405);
+ assert.equal((await dispatch(route,{method:'QUERY',headers:{'content-type':'text/html'},body:'hi'})).status,415);
+ assert.equal((await dispatch(route,{method:'QUERY',headers:{'content-type':'text/plain'},body:'z'.repeat(5000)})).status,400);
+ assert.equal((await dispatch(route,{method:'QUERY',headers:{'content-type':'application/json'},body:'{"q":5}'})).status,400);
+});
+
+test('advertises the search URL in HTML and negotiated Markdown and includes the docs in the sitemap',async()=>{
+ const {readinessHead}=await import('../../deploy/aeo-edge/readiness.mjs');
+ const htmlSources=[readinessHead];
+ for(const path of ['/agent-readiness','/docs/agent-search']) {
+  const response=await dispatch(path);
+  assert.equal(response.status,200);
+  htmlSources.push(await response.text());
+ }
+ for(const source of htmlSources){
+  assert.ok(source.includes('name="agent:endpoint" content="https://aeo.io/.well-known/search?q={query}"'));
+  assert.ok(source.includes('name="agent:method" content="GET"'));
+  assert.ok(source.includes('name="agent:documentation" content="https://aeo.io/docs/agent-search"'));
+  assert.ok(source.includes('name="agent:instructions"'));
+ }
+ for(const path of ['/','/agent-readiness','/docs/agent-search']){
+  const response=await dispatch(path,{headers:{accept:'text/markdown'}});
+  const markdown=await response.text();
+  assert.ok(markdown.startsWith('---\nagent:\n'));
+  assert.ok(markdown.includes('endpoint: "https://aeo.io/.well-known/search?q={query}"'));
+  assert.ok(markdown.includes('documentation: "https://aeo.io/docs/agent-search"'));
+  assert.match(response.headers.get('vary'),/Accept/i);
+ }
+ assert.match(await (await dispatch('/sitemap.xml')).text(),/<loc>https:\/\/aeo.io\/docs\/agent-search<\/loc>/);
+ const skill=await (await dispatch('/.well-known/agent-skills/improve-agent-readiness/SKILL.md')).text();
+ assert.ok(skill.startsWith('---\nname: improve-agent-readiness'));
+ const search=await dispatch('/.well-known/search?q=sitemap',{},env,'https://aeo-v2-edge.synthetic.workers.dev');
+ assert.equal(search.status,401);
+});

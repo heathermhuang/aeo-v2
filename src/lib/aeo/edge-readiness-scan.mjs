@@ -70,7 +70,7 @@ export function publicScanUrl(input) {
   return url;
 }
 
-export async function boundedJson(response, limit) {
+export async function boundedText(response, limit) {
   const length = Number(response.headers.get('content-length') || 0);
   if (length > limit || !response.body) throw Error('Invalid body size');
   const stream = response.body.getReader();
@@ -79,7 +79,7 @@ export async function boundedJson(response, limit) {
     let bytes = 0, value = '';
     for (;;) {
       const { value: chunk, done } = await stream.read();
-      if (done) return JSON.parse(value + decoder.decode());
+      if (done) return value + decoder.decode();
       bytes += chunk.byteLength;
       if (bytes > limit) {
         await stream.cancel();
@@ -88,6 +88,16 @@ export async function boundedJson(response, limit) {
       value += decoder.decode(chunk, { stream: true });
     }
   } finally { stream.releaseLock(); }
+}
+
+export async function boundedJson(response, limit) {
+  return JSON.parse(await boundedText(response, limit));
+}
+
+export function readinessRepairMarkdown() {
+  return Object.values(checks).map(([label,fix,reference]) =>
+    '### ' + label + '\n\n' + fix + ' [Reference](' + reference + ')'
+  ).join('\n\n');
 }
 
 const clean = (input, length) => typeof input === 'string'
