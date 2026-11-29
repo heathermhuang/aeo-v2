@@ -44,9 +44,19 @@ export async function publicCrawlerProbe(
   let url = probeUrl(hostname, path);
   for (let redirects = 0; redirects <= 3; redirects++) {
     const resolver = new Resolver({ timeout: 2000, tries: 1 });
-    const addresses = (
-      await Promise.allSettled([resolver.resolve4(hostname), resolver.resolve6(hostname)])
-    ).flatMap(result => (result.status === 'fulfilled' ? result.value : []));
+    const resolutions = await Promise.allSettled([
+      resolver.resolve4(hostname),
+      resolver.resolve6(hostname),
+    ]);
+    const addresses = resolutions.flatMap(result =>
+      result.status === 'fulfilled' ? result.value : [],
+    );
+    if (
+      markdown &&
+      !addresses.length &&
+      resolutions.some(result => result.status === 'rejected' && result.reason?.code === 'ETIMEOUT')
+    )
+      throw new LiekanError('公共页面检查超时', 504, 'public-probe-timeout');
     if (!addresses.length || addresses.some(address => !isPublicProbeAddress(address)))
       throw new LiekanError('域名解析结果不适合公共页面检查', 400);
     const address = ipaddr.process(addresses[0]).toString();

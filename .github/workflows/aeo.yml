@@ -78,7 +78,7 @@ jobs:
           pnpm exec tsx tests/aeo/acceptance.ts
       - name: Exercise Agent search on desktop and phone
         run: |
-          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright install --with-deps --only-shell chromium
           pnpm exec tsx tests/aeo/agent-search-browser.ts
       - uses: actions/upload-artifact@v4
         if: always()

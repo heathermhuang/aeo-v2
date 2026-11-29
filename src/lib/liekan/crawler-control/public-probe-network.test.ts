@@ -178,3 +178,10 @@ it('does not send after the Markdown wall-clock deadline has elapsed', async () 
     vi.useRealTimers();
   }
 });
+it('reports an address resolution timeout separately from an unavailable hostname', async () => {
+  mocks.dns4.mockRejectedValue(Object.assign(new Error('timeout'), { code: 'ETIMEOUT' }));
+  await expect(
+    publicCrawlerProbe('example.com', '/.well-known/search?q=test', 'agent-search', 'markdown'),
+  ).rejects.toMatchObject({ code: 'public-probe-timeout' });
+  expect(mocks.request).not.toHaveBeenCalled();
+});

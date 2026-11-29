@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { open, mkdtemp, writeFile } from 'node:fs/promises';
+import { open, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium, expect, type Page } from '@playwright/test';
@@ -44,6 +44,11 @@ let otherSite = '';
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 const headers = { origin };
 
+async function chooseTeam(page: Page, team: string) {
+  const selector = page.getByLabel('Team', { exact: true });
+  await expect(selector).toBeVisible();
+  if ((await selector.inputValue()) !== team) await selector.selectOption(team);
+}
 async function crawl(page: Page) {
   await page.getByRole('button', { name: /^Crawl( access)?$/ }).click();
 }
@@ -80,7 +85,16 @@ try {
     data: { token: identity.token, purpose: identity.purpose, password },
   });
   assert.equal(joined.status(), 200);
-  const session = await (await desktop.request.get(origin + '/api/aeo/session')).json();
+  const setCookie = joined.headers()['set-cookie'];
+  assert.match(setCookie, /; HttpOnly/);
+  assert.match(setCookie, /; Secure/);
+  const [name, value] = setCookie.split(';')[0].split('=');
+  // The production server emits Secure. This loopback HTTP fixture imports
+  // that exact synthetic session into the browser's local cookie jar.
+  await desktop.addCookies([{ name, value, url: origin, httpOnly: true, sameSite: 'Lax' }]);
+  const sessionResult = await desktop.request.get(origin + '/api/aeo/session');
+  assert.equal(sessionResult.status(), 200, 'candidate browser session');
+  const session = await sessionResult.json();
   workspace = session.workspaces[0].id;
   user = session.user.id;
   await db.query(
@@ -107,7 +121,7 @@ try {
   );
   const page = await desktop.newPage();
   await page.goto(origin);
-  await page.getByLabel('Team', { exact: true }).selectOption(workspace);
+  await chooseTeam(page, workspace);
   await crawl(page);
   const panel = checkPanel(page);
   await panel.getByRole('button', { name: 'Create DNS challenge' }).click();
@@ -125,7 +139,9 @@ try {
   await panel.getByLabel('Approved source aliases, one per line').fill('docs/api/index.formats.md');
   await panel.getByRole('button', { name: 'Run check', exact: true }).click();
   await expect(panel.getByText('Passages retrieved', { exact: false })).toBeVisible();
-  const baseline = await panel.getByLabel('Saved checks').inputValue();
+  const savedChecks = panel.getByLabel('Saved checks');
+  await expect(savedChecks).not.toHaveValue('');
+  const baseline = await savedChecks.inputValue();
   await panel.getByText('Review expected facts').click();
   await panel.getByLabel('Verdict').selectOption('stale');
   await panel.getByLabel('Exact quote from rank 1').fill('JSON only');
@@ -151,7 +167,9 @@ try {
   await expect.poll(() => Date.now() > +available).toBe(true);
   await panel.getByRole('button', { name: 'Run check', exact: true }).click();
   await expect(panel.getByText('Published correction')).toBeVisible();
-  const recheck = await panel.getByLabel('Saved checks').inputValue();
+  await expect(savedChecks).not.toHaveValue('');
+  await expect(savedChecks).not.toHaveValue(baseline);
+  const recheck = await savedChecks.inputValue();
   assert.notEqual(recheck, baseline);
   await panel.getByText('Review expected facts').click();
   await panel.getByLabel('Verdict').selectOption('present');
@@ -174,19 +192,36 @@ try {
   });
   const mobile = await phone.newPage();
   await mobile.goto(origin);
-  await mobile.getByLabel('Team', { exact: true }).selectOption(workspace);
+  await chooseTeam(mobile, workspace);
   await openReport(mobile, recheck);
   await expect(checkPanel(mobile).getByText('Improvement', { exact: true })).toBeVisible();
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await mobile.screenshot({ path: join(output, 'phone.png'), fullPage: true });
-  await mobile.getByLabel('Team', { exact: true }).selectOption(secondTeam);
+  await chooseTeam(mobile, secondTeam);
   await crawl(mobile);
   await expect(checkPanel(mobile)).toHaveCount(0);
   await expect(mobile.getByText(query, { exact: true })).toHaveCount(0);
-  await mobile.getByLabel('Team', { exact: true }).selectOption(workspace);
+  await chooseTeam(mobile, workspace);
   await openReport(mobile, recheck);
   await expect(checkPanel(mobile).getByText('Improvement', { exact: true })).toBeVisible();
   console.log('PASS Phone layout, saved report readback and workspace switching');
+  await db.query('UPDATE aeo_agent_search_enrollment SET enabled=false WHERE website_id=$1', [
+    site,
+  ]);
+  await mobile.reload();
+  await chooseTeam(mobile, workspace);
+  await openReport(mobile, recheck);
+  await expect(checkPanel(mobile).getByText(/Collection paused/)).toBeVisible();
+  await expect(checkPanel(mobile).getByText('Improvement', { exact: true })).toBeVisible();
+  const paused = await desktop.request.post(
+    origin + '/api/aeo/sites/' + site + '/agent-search/challenge',
+    { headers },
+  );
+  assert.equal(paused.status(), 403);
+  const log = await readFile(join(output, 'server.log'), 'utf8');
+  assert.equal(log.includes(query) || log.includes('The fixture API accepts JSON only.'), false);
+  console.log('PASS Live pause leaves saved evidence private and readable');
+
   console.log('Local synthetic browser receipts saved to ' + output);
 } finally {
   await browser?.close();

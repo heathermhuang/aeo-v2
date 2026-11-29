@@ -269,7 +269,7 @@ try {
   // Simulate a terminated process whose claim outlived it.
   await db.query(
     `UPDATE aeo_agent_search_receipt SET state='sending',observed_at=NULL,
-    started_at=clock_timestamp()-interval '1 minute' WHERE run_id=$1`,
+    started_at=clock_timestamp()-interval '1 minute' WHERE run_id=$1 AND position=0`,
     [last.id],
   );
   assert.equal((await check('reader').run(last.id)).receipts[0].state, 'interrupted');

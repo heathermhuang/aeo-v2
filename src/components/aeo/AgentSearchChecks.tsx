@@ -25,7 +25,7 @@ const receiptLabels: Record<SearchReceipt['state'], string> = {
   timeout: 'Search timed out',
   unsupported: 'Unsupported search response',
   unavailable: 'Search unavailable',
-  interrupted: 'Attempt interrupted. No second request was sent.',
+  interrupted: 'Attempt interrupted. The reserved attempt was retired.',
 };
 const verdicts: Record<SearchReview[number]['verdict'], string> = {
   present: 'Present with all qualifiers',
@@ -151,6 +151,11 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
       if (!mounted.current) return;
       setDraft(undefined);
       setView(undefined);
+      setOverview(current => {
+        if (!current || current.runs.some(item => item.id === started.id)) return current;
+        const { id, baselineId, createdAt, remaining } = started;
+        return { ...current, runs: [{ id, baselineId, createdAt, remaining }, ...current.runs] };
+      });
       await selectRun(started);
       await continueRun(started);
     });
@@ -478,6 +483,21 @@ function SearchEvidence({
           );
         })}
       </ul>
+      <details>
+        <summary>Approved source mappings</summary>
+        <ul>
+          {question.sources.map(source => (
+            <li key={source.canonical}>
+              {source.canonical}
+              {source.aliases.map(alias => (
+                <div key={alias}>
+                  <code>{alias}</code>
+                </div>
+              ))}
+            </li>
+          ))}
+        </ul>
+      </details>
       {receipt.passages.map(p => (
         <details className={styles.searchExcerpt} key={p.rank}>
           <summary>
