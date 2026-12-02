@@ -206,7 +206,10 @@ test('advertises the search URL in HTML and negotiated Markdown and includes the
 
 test('Poppy discovers and invokes AEO’s signed-out public interfaces', async () => {
   const poppy = await read('/.well-known/poppy.json');
-  assert.equal(poppy.protocol_version, '1.0');
+  assert.equal(poppy.protocol_version, '0.4');
+  const current = await read(new URL(poppy.supported_versions['1.0']).pathname);
+  assert.equal(current.protocol_version, '1.0');
+  assert.deepEqual(current.apis, poppy.apis);
   assert.equal(poppy.organization.domain, 'aeo.io');
   assert.equal((await dispatch(new URL(poppy.apis[0].url).pathname)).status, 200);
 
@@ -257,4 +260,61 @@ test('verifies both the Web Bot Auth directory and an actual outbound scan reque
       ['"@path"', '/api/scan']], request.body, 'web-bot-auth');
     return Response.json(successfulResult);
   });
+});
+
+test('OAuth discovery routes only to the scoped authorization service and protected scan', async () => {
+  const bindings = { ...env, AEO_AGENT_AUTH: 'true' };
+  const protectedPath = '/api/agent-readiness/authorized-scan';
+  const lookup = '/.well-known/oauth-protected-resource';
+  const token = 'aeor_' + 'r'.repeat(43);
+  const api = await dispatch(protectedPath, { method: 'POST' }, bindings);
+  assert.equal(api.status, 401);
+  assert.ok(api.headers.get('www-authenticate').includes(base + lookup + protectedPath));
+  assert.equal((await dispatch('/auth.md')).status, 404);
+  assert.match(await (await dispatch('/auth.md', {}, bindings)).text(), /^# auth.md/);
+  assert.equal((await dispatch('/api/aeo/agent-access/verify', {}, bindings)).status, 404);
+
+  const [prm, scoped, oauth, poppy] = await Promise.all([
+    lookup, lookup + protectedPath, '/.well-known/oauth-authorization-server', '/.well-known/poppy.json',
+  ].map(path => dispatch(path, {}, bindings).then(response => response.json())));
+  assert.equal(prm.resource, base);
+  assert.deepEqual(prm.authorization_servers, [oauth.issuer]);
+  assert.equal(scoped.resource, base + protectedPath);
+  assert.ok(oauth.protected_resources.includes(base));
+  assert.deepEqual(poppy.auth, { issuer: base, disabled: true });
+  assert.deepEqual(oauth.code_challenge_methods_supported, ['S256']);
+
+  const original = globalThis.fetch;
+  const events = [];
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    events.push(url.host + url.pathname);
+    if (url.pathname.endsWith('/verify')) {
+      assert.equal(input.headers.get('authorization'), null);
+      assert.equal(input.headers.get('cookie'), null);
+      assert.equal(new URLSearchParams(await input.text()).get('token'), token);
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/oauth-authorize')) {
+      assert.equal(url.searchParams.get('client_id'), 'aeo-readiness-cli');
+      assert.equal(input.headers.get('cookie'), 'test-session=1');
+      return new Response('Consent');
+    }
+    assert.equal(url.host, 'isitagentready.com');
+    assert.equal(options.headers.authorization, undefined);
+    return Response.json(successfulResult);
+  };
+  try {
+    assert.equal(await (await dispatch('/oauth2/authorize?client_id=aeo-readiness-cli',
+      { headers: { cookie: 'test-session=1' } }, bindings)).text(), 'Consent');
+    const response = await dispatch(protectedPath, { method: 'POST',
+      headers: { authorization: 'Bearer ' + token, cookie: 'omit-session=1', 'content-type': 'application/json' },
+      body: JSON.stringify({ url: base }) }, bindings);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).level, 5);
+    assert.deepEqual(events, ['staging.aeo.io/api/aeo/agent-access/oauth-authorize',
+      'staging.aeo.io/api/aeo/agent-access/verify', 'isitagentready.com/api/scan']);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

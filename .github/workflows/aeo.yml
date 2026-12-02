@@ -67,6 +67,8 @@ jobs:
       - run: node --test tests/aeo/container.test.mjs
       - run: pnpm build:tracker
       - run: pnpm build:app
+      - name: Generate isolated agent access test key
+        run: node -e 'const key=require("node:crypto").generateKeyPairSync("ed25519").privateKey.export({format:"der",type:"pkcs8"}).toString("base64");require("node:fs").appendFileSync(process.env.GITHUB_ENV, "AEO_AGENT_ACCESS_SIGNING_KEY="+key+"\n")'
       - name: Exercise production API with isolated tenants
         run: |
           mkdir -p .local .next/standalone/.next
@@ -75,6 +77,7 @@ jobs:
           HOSTNAME=127.0.0.1 PORT=3102 node .next/standalone/server.js > .local/server.log 2>&1 &
           node --input-type=module -e 'for(let i=0;i<30;i++){try{if((await fetch(process.env.AEO_PUBLIC_URL+"/api/aeo/health")).ok)process.exit(0);}catch{}await new Promise(r=>setTimeout(r,1000));}process.exit(1);'
           pnpm exec tsx tests/aeo/acceptance.ts
+          pnpm exec tsx tests/aeo/agent-access.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -106,17 +109,20 @@ jobs:
       - run: node --test tests/aeo/container.test.mjs
       - name: Build the actual deployment image
         run: docker build --build-arg SKIP_BUILD_GEO=1 --build-arg AEO_REVISION="$(git rev-parse HEAD)" -t aeo-v2:acceptance .
+      - name: Generate isolated agent access test key
+        run: node -e 'const key=require("node:crypto").generateKeyPairSync("ed25519").privateKey.export({format:"der",type:"pkcs8"}).toString("base64");require("node:fs").appendFileSync(process.env.GITHUB_ENV, "AEO_AGENT_ACCESS_SIGNING_KEY="+key+"\n")'
       - name: Start with an empty isolated database
         run: |
           mkdir -p .local
           docker network create aeo-acceptance
           docker run -d --name aeo-db --network aeo-acceptance -p 127.0.0.1:15472:5432 -e POSTGRES_USER=aeo_v2 -e POSTGRES_PASSWORD=acceptance-only -e POSTGRES_DB=aeo_v2_candidate postgres:16-alpine -c timezone=Asia/Singapore
           for i in $(seq 1 30); do docker exec aeo-db pg_isready -U aeo_v2 -d aeo_v2_candidate && break; sleep 1; done
-          docker run -d --name aeo-app --network aeo-acceptance -p 127.0.0.1:3102:3000 -e DATABASE_URL=postgresql://aeo_v2:acceptance-only@aeo-db:5432/aeo_v2_candidate -e AEO_PUBLIC_URL -e AEO_SIGNUP_ENABLED -e APP_SECRET aeo-v2:acceptance
+          docker run -d --name aeo-app --network aeo-acceptance -p 127.0.0.1:3102:3000 -e DATABASE_URL=postgresql://aeo_v2:acceptance-only@aeo-db:5432/aeo_v2_candidate -e AEO_PUBLIC_URL -e AEO_SIGNUP_ENABLED -e APP_SECRET -e AEO_AGENT_ACCESS_SIGNING_KEY aeo-v2:acceptance
           node --input-type=module -e 'for(let i=0;i<90;i++){try{if((await fetch(process.env.AEO_PUBLIC_URL+"/api/aeo/health")).ok)process.exit(0);}catch{}await new Promise(r=>setTimeout(r,1000));}process.exit(1);'
           docker exec aeo-app test -s /app/LICENSE
           docker exec aeo-app test -s /app/THIRD_PARTY_NOTICES.md
           AEO_CONTAINER_ACCEPTANCE=1 pnpm exec tsx tests/aeo/acceptance.ts
+          pnpm exec tsx tests/aeo/agent-access.ts
       - name: Verify standalone migration CLI in the actual image
         run: |
           docker exec -i aeo-app node --input-type=module <<'NODE'

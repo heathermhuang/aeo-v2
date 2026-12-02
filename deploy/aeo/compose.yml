@@ -23,6 +23,7 @@ services:
     environment:
       DATABASE_URL: postgresql://aeo_v2:${POSTGRES_PASSWORD}@db:5432/aeo_v2_staging
       APP_SECRET: ${APP_SECRET:?Set a dedicated application secret}
+      AEO_AGENT_ACCESS_SIGNING_KEY: ${AEO_AGENT_ACCESS_SIGNING_KEY:-}
       TWO_FACTOR_ENCRYPTION_KEY: ${TWO_FACTOR_ENCRYPTION_KEY:?Set a dedicated encryption key}
       AEO_PUBLIC_URL: https://${AEO_STAGING_HOST:?Set the staging hostname}
       AEO_SIGNUP_ENABLED: 'true'
