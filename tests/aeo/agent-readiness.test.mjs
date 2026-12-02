@@ -319,3 +319,47 @@ test('OAuth discovery routes only to the scoped authorization service and protec
     globalThis.fetch = original;
   }
 });
+
+test('both advertised Auth.md registration formats use the same account approval flow', async () => {
+  const bindings = { ...env, AEO_AGENT_AUTH: 'true' };
+  const discovery = await (await dispatch('/.well-known/oauth-authorization-server', {}, bindings)).json();
+  assert.deepEqual(discovery.agent_auth.identity_types_supported, ['service_auth', 'identity_assertion']);
+  assert.deepEqual(discovery.agent_auth.identity_assertion.assertion_types_supported, ['verified_email']);
+  const modern = { type: 'service_auth', login_hint: 'owner@example.com' };
+  const legacy = { type: 'identity_assertion', assertion_type: 'verified_email', assertion: 'owner@example.com' };
+  const original = globalThis.fetch;
+  try {
+    const calls = [];
+    globalThis.fetch = async request => {
+      assert.equal(new URL(request.url).pathname, '/api/aeo/agent-access/register');
+      assert.equal(request.headers.has('cookie'), false);
+      const input = await request.json();
+      calls.push(input);
+      if (input.type !== 'service_auth') return Response.json({ error: 'invalid_request' }, { status: 400 });
+      return Response.json({
+        registration_type: 'service_auth', claim_token: 'fixture-only',
+        claim: { user_code: '123456', verification_uri: base + '/agent/authorize' },
+      }, { status: 201 });
+    };
+    const register = (body, path = '/agent/identity', origin = base) => dispatch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin, cookie: 'not-for-agent-registration=1' },
+      body: JSON.stringify(body),
+    }, bindings);
+    const modernReceipt = await register(modern);
+    assert.equal(modernReceipt.status, 201);
+    assert.equal((await modernReceipt.json()).registration_type, 'service_auth');
+    const legacyReceipt = await register(legacy, '/agent/auth');
+    assert.equal(legacyReceipt.status, 200);
+    const body = await legacyReceipt.json();
+    assert.equal(body.registration_type, 'email-verification');
+    assert.equal(body.claim.user_code, '123456');
+    assert.equal(body.access_token, undefined);
+    assert.deepEqual(calls, [modern, modern]);
+    assert.equal((await register({ ...legacy, assertion_type: 'id-jag' })).status, 400);
+    assert.equal((await register({ ...legacy, bypass: true })).status, 400);
+    assert.equal((await register(legacy, '/agent/identity', 'https://unrelated.example')).status, 403);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
