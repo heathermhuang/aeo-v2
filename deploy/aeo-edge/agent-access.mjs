@@ -1,3 +1,5 @@
+import { boundedJson } from '../../src/lib/aeo/edge-readiness-scan.mjs';
+
 export const oauthMetadataPath = '/.well-known/oauth-authorization-server';
 export const protectedMetadataPath = '/.well-known/oauth-protected-resource';
 export const protectedScanPath = '/api/agent-readiness/authorized-scan';
@@ -41,7 +43,7 @@ const authorizationMetadata = {
     claim_endpoint: base + claim,
     claim_uri: base + authorize,
     revocation_uri: base + revoke,
-    identity_types_supported: ['service_auth'],
+    identity_types_supported: ['service_auth', 'identity_assertion'],
     identity_assertion: { assertion_types_supported: ['verified_email'], credential_types_supported: ['access_token'] },
   },
 };
@@ -61,6 +63,7 @@ const instructions = [
   'Read the [protected resource metadata](' + base + protectedRouteMetadata + ') and [authorization server metadata](' + base + oauthMetadataPath + '). They publish the issuer, endpoints, scope and registration flow.',
   '## Register',
   'POST JSON to ' + base + identity + ' with {"type":"service_auth","login_hint":"<AEO account email>"}. AEO returns a registration ID, a private claim_token and a claim object with user_code, verification_uri, expires_in and polling interval.',
+  'Clients using the older verified_email flow can POST {"type":"identity_assertion","assertion_type":"verified_email","assertion":"<AEO account email>"}. Both forms require the same signed-in account approval.',
   'Send the account owner the verification link and its six-digit code. The owner signs in to AEO and enters the code at ' + base + authorize + '. Keep claim_token in the agent.',
   '## Receive a token',
   'POST application/x-www-form-urlencoded to ' + base + token + ' with grant_type=' + claimGrant + ' and claim_token. Poll at the advertised interval. authorization_pending means the user has yet to approve, and slow_down means increase the wait. After expired_token, POST JSON containing claim_token to ' + base + claim + ' for a fresh code, or start a new registration.',
@@ -83,6 +86,32 @@ const json = (value, status = 200, additionalHeaders = {}) =>
 
 export function agentAccessApplies(path) {
   return paths.has(path) || [authDoc, oauthMetadataPath, protectedMetadataPath, protectedRouteMetadata, protectedScanPath].includes(path);
+}
+
+async function register(request, forward) {
+  if (request.method !== 'POST' ||
+      request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+    return forward(request, 'register');
+
+  let input;
+  try {
+    input = await boundedJson(request, 4096);
+  } catch {
+    return json({ error: 'invalid_request' }, 400);
+  }
+  const legacy = input?.type === 'identity_assertion' &&
+    input.assertion_type === 'verified_email' && typeof input.assertion === 'string' &&
+    Object.keys(input).length === 3;
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.delete('content-length');
+  const payload = legacy ? { type: 'service_auth', login_hint: input.assertion } : input;
+  const response = await forward(new Request(request, {
+    headers: requestHeaders, body: JSON.stringify(payload),
+  }), 'register');
+
+  if (!legacy || response.status !== 201) return response;
+  const receipt = await boundedJson(response, 8192);
+  return json({ ...receipt, registration_type: 'email-verification' });
 }
 
 export async function handleAgentAccess(request, env, path, forward, scan) {
@@ -109,6 +138,7 @@ export async function handleAgentAccess(request, env, path, forward, scan) {
   }
 
   const action = paths.get(path);
+  if (action === 'register') return register(request, forward);
   if (action) return forward(request, action);
 
   if (!['GET', 'HEAD'].includes(request.method))
