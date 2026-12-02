@@ -122,8 +122,9 @@ const openapi = {
     }},
   },
 };
+const poppyPath = '/.well-known/poppy.json';
+const poppyCurrentPath = '/.well-known/poppy-1.0.json';
 const poppyManifest = {
-  protocol_version: '1.0',
   organization: { name: 'AEO.io', domain: 'aeo.io', logo_uri: base + '/aeo-icon.svg' },
   apis: [
     { type: 'openapi', url: base + openapiPath, description: 'Audit public websites for agent readiness and get evidence and repair guidance.' },
@@ -173,7 +174,7 @@ export function wantsMarkdown(accept) {
 const publicResources = new Set([
   '/robots.txt','/sitemap.xml','/llms.txt',uiPath,scriptPath,catalogPath,mcpCardPath,searchPath,searchDocsPath,
   '/.well-known/mcp.json',a2aCardPath,skillsPath,skillPath,aiCatalogPath,openapiPath,'/.well-known/did.json',
-  '/.well-known/poppy.json',webBotDirectoryPath,
+  poppyPath,poppyCurrentPath,webBotDirectoryPath,
 ]);
 const endpoints = new Set([apiPath,'/mcp','/a2a']);
 export function readinessApplies(path, request) {
@@ -265,7 +266,16 @@ export async function handleReadiness(request,env,path){
     `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.keys(publicPages).map(path => `<url><loc>${base}${path}</loc></url>`).join('')}</urlset>\n`,
     'application/xml; charset=utf-8');
   if(path===catalogPath) return document(request,apiCatalog,'application/linkset+json');
-  if(path==='/.well-known/poppy.json') return document(request,poppyManifest);
+  if(path===poppyPath || path===poppyCurrentPath) {
+    if(path === poppyPath) return document(request,{
+      protocol_version: '0.1',
+      supported_versions: { '1.0': base + poppyCurrentPath },
+      organization: poppyManifest.organization,
+      web: poppyManifest.web,
+    });
+    const auth = env.AEO_AGENT_AUTH === 'true' ? { auth: { issuer: base, disabled: true } } : {};
+    return document(request,{protocol_version:'1.0',...poppyManifest,...auth});
+  }
   if(path===webBotDirectoryPath) {
     if(!env.AEO_READINESS_BOT_KEY) return json({error:'No signing key configured.'},404);
     return webBotDirectory(env.AEO_READINESS_BOT_KEY,request);
