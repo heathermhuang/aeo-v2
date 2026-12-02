@@ -3,6 +3,7 @@ import { checkPublicWebsite, publicCheckUrl } from '@/lib/aeo/public-check';
 import { legacyReports, legacyReport } from '@/lib/aeo/legacy';
 import { db } from '@/lib/aeo/db';
 import { runAnswer, answerJobs } from '@/lib/aeo/answers';
+import { agentSearchFor } from '@/lib/aeo/agent-search';
 import { AeoError, body, sameOrigin, uuid } from '@/lib/aeo/contracts';
 import {
   signup,
@@ -101,6 +102,21 @@ async function handle(request: Request, { params }: { params: Promise<{ path: st
     }
     if (path.join('/') === 'sites' && method === 'POST')
       return json(await createSite(user.id, await body(request)), 201);
+    if (path[0] === 'sites' && path[2] === 'agent-search') {
+      const checks = agentSearchFor(request, uuid.parse(path[1]));
+      if (method === 'GET') {
+        if (path.length === 3) return json(await checks.overview());
+        if (path.length === 5 && path[3] === 'runs')
+          return json(await checks.run(uuid.parse(path[4])));
+      }
+      if (method === 'POST' && path.length === 4) {
+        if (path[3] === 'challenge') return json(await checks.createProof(), 201);
+        if (path[3] === 'verify') return json(await checks.verifyProof());
+        if (path[3] === 'runs') return json(await checks.start(await body(request)));
+        if (path[3] === 'step') return json(await checks.step(await body(request)));
+        if (path[3] === 'review') return json(await checks.review(await body(request)));
+      }
+    }
     if (path[0] === 'sites' && path.length === 3) {
       const id = uuid.parse(path[1]),
         action = path[2];

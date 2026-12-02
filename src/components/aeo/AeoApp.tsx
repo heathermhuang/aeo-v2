@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import styles from './AeoApp.module.css';
+import AgentSearchChecks from './AgentSearchChecks';
 import PublicStart, { PENDING_SITE, type StartDraft } from './PublicStart';
 type View = 'overview' | 'answers' | 'crawl' | 'traffic' | 'connect' | 'members';
 const nav = [
@@ -33,7 +34,10 @@ async function api(path: string, options: RequestInit = {}) {
     cache: 'no-store',
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Unable to complete this request.');
+  if (!response.ok)
+    throw Object.assign(new Error(data.error || 'Unable to complete this request.'), {
+      status: response.status,
+    });
   return data;
 }
 const stamp = (value: string) => (value ? new Date(value).toLocaleString() : 'Not received yet');
@@ -955,6 +959,9 @@ export default function AeoApp() {
           )}
           {report && view === 'crawl' && (
             <>
+              {selected?.workspaceId === workspaceId && (
+                <AgentSearchChecks key={workspaceId + '/' + siteId} siteId={siteId} api={api} />
+              )}
               <section className={styles.pageIntro}>
                 <h2>Can AI reach your important pages?</h2>
                 <p>
