@@ -4,6 +4,7 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 
 // ../deploy/aeo-edge/worker.mjs
 import { timingSafeEqual } from "node:crypto";
+import { handleReadiness, readinessApplies, readinessFooter, readinessHead, readinessLinks } from "./readiness.mjs";
 var json = /* @__PURE__ */ __name((value, status = 200) => Response.json(value, { status, headers: { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } }), "json");
 var LEGACY_AUTH = /* @__PURE__ */ new Set(["/api/auth/login", "/api/auth/magic-link", "/api/auth/magic-link/consume", "/api/auth/recover", "/api/auth/password-reset", "/api/auth/password-reset/confirm", "/api/session", "/api/logout", "/api/auth/session/rotate", "/api/auth/logout-all", "/api/shared-report/resolve"]);
 var PUBLIC_PAGES = /* @__PURE__ */ new Set(["/"]);
@@ -90,6 +91,15 @@ var worker_default = {
       if (preview && !equal(request.headers.get("authorization"), env.AEO_PREVIEW_AUTH)) return new Response("Private AEO qualification", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="AEO qualification"', "Cache-Control": "private, no-store" } });
       if (!["observe", "freeze", "production"].includes(env.AEO_EDGE_MODE)) return json({ error: "Release unavailable" }, 503);
       const path = url.pathname;
+      const readiness = env.AEO_AGENT_READINESS === "true" && env.AEO_EDGE_MODE === "production";
+      if (readiness && readinessApplies(path, request)) {
+        const result = await handleReadiness(request, env, path);
+        if (!preview) return result;
+        const response = new Response(result.body, result);
+        response.headers.set("Cache-Control", "private, no-store");
+        response.headers.set("X-Robots-Tag", "noindex, nofollow");
+        return response;
+      }
       // The product now has one interface. Retain v1 only as an operator rollback target.
       if (!preview && env.AEO_EDGE_MODE === "production" && !isV2Path(path)) {
         if (["GET", "HEAD"].includes(request.method) && !path.startsWith("/api/"))
@@ -126,17 +136,29 @@ var worker_default = {
           }
         }
       }
+      const readyHome = readiness && path === "/" && response.status === 200 &&
+        response.headers.get("content-type")?.includes("text/html");
+      if (readyHome) {
+        response.headers.append("Link", readinessLinks);
+        response.headers.append("Vary", "Accept");
+      }
       const publicHtml = !preview && request.method === "GET" && response.status === 200 && response.headers.get("content-type")?.includes("text/html") && (PUBLIC_PAGES.has(path) || path === "/legacy" || path === "/legacy/");
-      if (publicHtml && typeof HTMLRewriter !== "undefined") {
+      if ((publicHtml || readyHome && request.method === "GET") && typeof HTMLRewriter !== "undefined") {
         const operator = url.searchParams.get("aeo_operator") === "1";
         const banner = legacyReadOnly && (path === "/legacy" || path === "/legacy/" || (env.AEO_EDGE_MODE === "freeze" && path === "/"));
-        response = new HTMLRewriter().on("body", { element(el) {
+        const rewriter = new HTMLRewriter();
+        if (readyHome) {
+          rewriter.on("head", { element(el) { el.append(readinessHead, { html: true }); } });
+          rewriter.on("footer", { element(el) { el.append(readinessFooter, { html: true }); } });
+        }
+        if (publicHtml) rewriter.on("body", { element(el) {
           if (banner) el.prepend(env.AEO_EDGE_MODE === "freeze" ? '<aside style="padding:12px;background:#ecfdf5;color:#064e3b;text-align:center">AEO is upgrading. Historical reports remain available; new checks are temporarily paused.</aside>' : '<aside style="padding:12px;background:#ecfdf5;color:#064e3b;text-align:center">Historical AEO v1 reports are read-only. <a href="/">Open AEO v2</a></aside>', { html: true });
           if (!banner) el.append(trackingMarkup(env.AEO_TRACKING_SITE_ID, operator), { html: true });
           if (env.AEO_EDGE_MODE === 'production' && path === '/') el.append(ga4Markup(env.AEO_GA4_ID), {html:true});
         } }).on("#accountButton", { element(el) {
           el.setAttribute("data-umami-event", "account_menu_open");
-        } }).transform(response);
+        } });
+        response = rewriter.transform(response);
       }
       return response;
     } catch {
