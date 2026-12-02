@@ -267,11 +267,14 @@ export async function handleReadiness(request,env,path){
     'application/xml; charset=utf-8');
   if(path===catalogPath) return document(request,apiCatalog,'application/linkset+json');
   if(path===poppyPath || path===poppyCurrentPath) {
-    const version = path === poppyPath
-      ? { protocol_version: '0.4', supported_versions: { '1.0': base + poppyCurrentPath } }
-      : { protocol_version: '1.0' };
+    if(path === poppyPath) return document(request,{
+      protocol_version: '0.1',
+      supported_versions: { '1.0': base + poppyCurrentPath },
+      organization: poppyManifest.organization,
+      web: poppyManifest.web,
+    });
     const auth = env.AEO_AGENT_AUTH === 'true' ? { auth: { issuer: base, disabled: true } } : {};
-    return document(request,{...version,...poppyManifest,...auth});
+    return document(request,{protocol_version:'1.0',...poppyManifest,...auth});
   }
   if(path===webBotDirectoryPath) {
     if(!env.AEO_READINESS_BOT_KEY) return json({error:'No signing key configured.'},404);

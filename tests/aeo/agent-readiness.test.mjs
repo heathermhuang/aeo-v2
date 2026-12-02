@@ -206,14 +206,15 @@ test('advertises the search URL in HTML and negotiated Markdown and includes the
 
 test('Poppy discovers and invokes AEO’s signed-out public interfaces', async () => {
   const poppy = await read('/.well-known/poppy.json');
-  assert.equal(poppy.protocol_version, '0.4');
+  assert.equal(poppy.protocol_version, '0.1');
+  assert.deepEqual(poppy.web, {});
   const current = await read(new URL(poppy.supported_versions['1.0']).pathname);
   assert.equal(current.protocol_version, '1.0');
-  assert.deepEqual(current.apis, poppy.apis);
+  assert.deepEqual(current.organization, poppy.organization);
   assert.equal(poppy.organization.domain, 'aeo.io');
-  assert.equal((await dispatch(new URL(poppy.apis[0].url).pathname)).status, 200);
+  assert.equal((await dispatch(new URL(current.apis[0].url).pathname)).status, 200);
 
-  const { result } = await (await post(new URL(poppy.apis[1].url).pathname,
+  const { result } = await (await post(new URL(current.apis[1].url).pathname,
     rpc('tools/list'), { 'poppy-session': 'ignored-by-public-interface', 'poppy-version': '1.0' })).json();
   assert.equal(result.tools[0].name, 'scan_site');
 
@@ -275,7 +276,7 @@ test('OAuth discovery routes only to the scoped authorization service and protec
   assert.equal((await dispatch('/api/aeo/agent-access/verify', {}, bindings)).status, 404);
 
   const [prm, scoped, oauth, poppy] = await Promise.all([
-    lookup, lookup + protectedPath, '/.well-known/oauth-authorization-server', '/.well-known/poppy.json',
+    lookup, lookup + protectedPath, '/.well-known/oauth-authorization-server', '/.well-known/poppy-1.0.json',
   ].map(path => dispatch(path, {}, bindings).then(response => response.json())));
   assert.equal(prm.resource, base);
   assert.deepEqual(prm.authorization_servers, [oauth.issuer]);

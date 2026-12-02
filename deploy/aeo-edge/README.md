@@ -67,9 +67,9 @@ Run the standard scored readiness checks in the same audit.
 ### Non-commerce agent access
 
 The Poppy manifest links to the public REST and MCP interfaces for signed-out
-use. The default document supports 0.4 and links to 1.0. Both use the same
-issuer when the OAuth service is enabled. Poppy does not use AEO account
-sessions.
+use. The default document provides website-only discovery for draft 0.1 and
+links to 1.0. The 1.0 document lists the public interfaces and AEO issuer
+when OAuth is enabled. Poppy does not use AEO account sessions.
 
 Supply a dedicated Ed25519 private JWK in the Worker secret
 `AEO_READINESS_BOT_KEY`. The Worker signs the verification directory and
