@@ -203,3 +203,58 @@ test('advertises the search URL in HTML and negotiated Markdown and includes the
  const search=await dispatch('/.well-known/search?q=sitemap',{},env,'https://aeo-v2-edge.synthetic.workers.dev');
  assert.equal(search.status,401);
 });
+
+test('Poppy discovers and invokes AEO’s signed-out public interfaces', async () => {
+  const poppy = await read('/.well-known/poppy.json');
+  assert.equal(poppy.protocol_version, '1.0');
+  assert.equal(poppy.organization.domain, 'aeo.io');
+  assert.equal((await dispatch(new URL(poppy.apis[0].url).pathname)).status, 200);
+
+  const { result } = await (await post(new URL(poppy.apis[1].url).pathname,
+    rpc('tools/list'), { 'poppy-session': 'ignored-by-public-interface', 'poppy-version': '1.0' })).json();
+  assert.equal(result.tools[0].name, 'scan_site');
+
+  const privateOperation = await dispatch('/api/aeo/logout', {
+    method: 'POST', headers: { 'poppy-session': 'ignored-by-public-interface' },
+  });
+  assert.equal(privateOperation.status, 403);
+});
+
+test('verifies both the Web Bot Auth directory and an actual outbound scan request', async () => {
+  const signingKey = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
+  const bindings = { ...env, AEO_READINESS_BOT_KEY: JSON.stringify(await crypto.subtle.exportKey('jwk', signingKey.privateKey)) };
+  const route = '/.well-known/http-message-signatures-directory';
+  assert.equal((await dispatch(route)).status, 404);
+  const directory = await dispatch(route, {}, bindings);
+  const directoryBody = await directory.text();
+  assert.equal(directory.status, 200);
+  assert.equal(directory.headers.get('content-type'), 'application/http-message-signatures-directory+json');
+  const { keys: [publicJwk] } = JSON.parse(directoryBody);
+  assert.equal(publicJwk.d, undefined);
+  const key = await crypto.subtle.importKey('jwk', publicJwk, 'Ed25519', false, ['verify']);
+
+  async function verify(headers, components, body, tag) {
+    const input = headers.get('signature-input').slice('sig1='.length);
+    const signature = Buffer.from(headers.get('signature').match(/^sig1=:([^:]+):$/)[1], 'base64');
+    assert.ok(input.includes('keyid="' + publicJwk.kid + '"'));
+    assert.match(input, new RegExp('tag="' + tag + '"$'));
+    assert.equal(headers.get('content-digest'), 'sha-256=:' + createHash('sha256').update(body).digest('base64') + ':');
+    const message = [...components, ['"content-digest"', headers.get('content-digest')]];
+    if (tag === 'web-bot-auth') message.push(['"signature-agent"', '"https://aeo.io"']);
+    message.push(['"@signature-params"', input]);
+    const canonicalized = message.map(([name, value]) => name + ': ' + value).join('\n');
+    assert.ok(await crypto.subtle.verify('Ed25519', key, signature, Buffer.from(canonicalized)));
+    assert.equal(await crypto.subtle.verify('Ed25519', key, signature, Buffer.from(canonicalized + '!')), false);
+  }
+
+  await verify(directory.headers, [['"@authority";req', 'aeo.io'],
+    ['"content-type"', directory.headers.get('content-type')]], directoryBody, 'http-message-signatures-directory');
+  const { scanReadiness } = await import('../../src/lib/aeo/edge-readiness-scan.mjs');
+  await scanReadiness(base, new Request(base), bindings, async (url, request) => {
+    assert.equal(url, 'https://isitagentready.com/api/scan');
+    assert.equal(new Headers(request.headers).get('signature-agent'), '"https://aeo.io"');
+    await verify(new Headers(request.headers), [['"@method"', 'POST'], ['"@authority"', 'isitagentready.com'],
+      ['"@path"', '/api/scan']], request.body, 'web-bot-auth');
+    return Response.json(successfulResult);
+  });
+});

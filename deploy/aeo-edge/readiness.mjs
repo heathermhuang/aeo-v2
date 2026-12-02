@@ -1,3 +1,4 @@
+import { webBotDirectory, webBotDirectoryPath } from '../../src/lib/aeo/edge-web-bot-auth.mjs';
 import {
   agentSearchDocsHtml, agentSearchDocsMarkdown, agentSearchHtmlMeta, agentSearchMarkdown,
   indexPublicDocuments, searchDocsPath, searchPath, servePublicSearch,
@@ -121,6 +122,15 @@ const openapi = {
     }},
   },
 };
+const poppyManifest = {
+  protocol_version: '1.0',
+  organization: { name: 'AEO.io', domain: 'aeo.io', logo_uri: base + '/aeo-icon.svg' },
+  apis: [
+    { type: 'openapi', url: base + openapiPath, description: 'Audit public websites for agent readiness and get evidence and repair guidance.' },
+    { type: 'mcp', url: base + '/mcp', description: 'Run the public scan_site tool.' },
+  ],
+  web: {},
+};
 const aiCatalog = {
   specVersion:'1.0',
   host:{displayName:'AEO',identifier:'did:web:aeo.io'},
@@ -163,6 +173,7 @@ export function wantsMarkdown(accept) {
 const publicResources = new Set([
   '/robots.txt','/sitemap.xml','/llms.txt',uiPath,scriptPath,catalogPath,mcpCardPath,searchPath,searchDocsPath,
   '/.well-known/mcp.json',a2aCardPath,skillsPath,skillPath,aiCatalogPath,openapiPath,'/.well-known/did.json',
+  '/.well-known/poppy.json',webBotDirectoryPath,
 ]);
 const endpoints = new Set([apiPath,'/mcp','/a2a']);
 export function readinessApplies(path, request) {
@@ -254,6 +265,11 @@ export async function handleReadiness(request,env,path){
     `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Object.keys(publicPages).map(path => `<url><loc>${base}${path}</loc></url>`).join('')}</urlset>\n`,
     'application/xml; charset=utf-8');
   if(path===catalogPath) return document(request,apiCatalog,'application/linkset+json');
+  if(path==='/.well-known/poppy.json') return document(request,poppyManifest);
+  if(path===webBotDirectoryPath) {
+    if(!env.AEO_READINESS_BOT_KEY) return json({error:'No signing key configured.'},404);
+    return webBotDirectory(env.AEO_READINESS_BOT_KEY,request);
+  }
   if(path===mcpCardPath||path==='/.well-known/mcp.json') return document(request,mcpCard);
   if(path===a2aCardPath) return document(request,a2aCard);
   if(path===aiCatalogPath) return document(request,aiCatalog);
