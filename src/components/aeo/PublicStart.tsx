@@ -1,5 +1,5 @@
 'use client';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight } from 'lucide-react';
 import type { PublicCheck } from '@/lib/aeo/public-check';
 import styles from './AeoApp.module.css';
@@ -15,6 +15,9 @@ export default function PublicStart({
 }) {
   const [url, setUrl] = useState(initial?.url || '');
   const [result, setResult] = useState<PublicCheck | null>(initial?.result || null);
+  // Server HTML is readable immediately. Enable actions once React can handle them.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function check(event: FormEvent<HTMLFormElement>) {
@@ -57,7 +60,11 @@ export default function PublicStart({
         <a className={styles.wordmark} href="/" aria-label="AEO home">
           aeo<span>↗</span>
         </a>
-        <button className={styles.textButton} onClick={() => onAccount('login', { url, result })}>
+        <button
+          className={styles.textButton}
+          disabled={!ready}
+          onClick={() => onAccount('login', { url, result })}
+        >
           Sign in
         </button>
       </header>
@@ -85,9 +92,9 @@ export default function PublicStart({
               maxLength={2048}
               value={url}
               onChange={e => setUrl(e.target.value)}
-              disabled={busy}
+              disabled={!ready || busy}
             />
-            <button className={styles.primary} disabled={busy}>
+            <button className={styles.primary} disabled={!ready || busy}>
               {busy ? 'Checking website…' : 'Check website'}
               <ArrowRight size={16} />
             </button>

@@ -75,6 +75,28 @@ try {
     .toBe(200);
   browser = await chromium.launch();
   const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const first = await desktop.newPage();
+  let resume: () => void;
+  const pausedScripts = new Promise<void>(resolve => {
+    resume = resolve;
+  });
+  await first.route('**/_next/static/**/*.js', async route => {
+    await pausedScripts;
+    await route.continue();
+  });
+  await first.goto(origin, { waitUntil: 'commit' });
+  const signin = first.getByRole('button', { name: 'Sign in', exact: true });
+  try {
+    await expect(first.getByRole('heading', { name: /Make your website/ })).toBeVisible();
+    await expect(signin).toBeDisabled();
+    await expect(first.getByRole('button', { name: 'Check website' })).toBeDisabled();
+  } finally {
+    resume!();
+  }
+  await signin.click();
+  await expect(first.getByRole('heading', { name: 'Welcome back.' })).toBeVisible();
+  await first.close();
+  console.log('PASS Anonymous HTML, delayed scripts and first interactive sign-in click');
   const email = `agent-browser-${randomUUID()}@example.com`;
   const password = randomBytes(16).toString('hex');
   let identity: IdentityMessage | undefined;
