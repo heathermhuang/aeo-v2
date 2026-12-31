@@ -43,8 +43,8 @@ async function api(path: string, options: RequestInit = {}) {
 }
 const stamp = (value: string) => (value ? new Date(value).toLocaleString() : 'Not received yet');
 const value = (n: number | null) => (n === null ? '—' : n.toLocaleString());
-export default function AeoApp() {
-  const [session, setSession] = useState<any>(undefined),
+export default function AeoApp({ anonymous = false }: { anonymous?: boolean }) {
+  const [session, setSession] = useState<any>(anonymous ? null : undefined),
     [authMode, setAuthMode] = useState<'login' | 'signup' | 'recover'>('signup');
   const [workspaceId, setWorkspaceId] = useState(''),
     [sites, setSites] = useState<any[]>([]),

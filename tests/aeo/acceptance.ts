@@ -94,6 +94,16 @@ async function main() {
   const a = await signup('alpha'),
     b = await signup('beta'),
     reader = await signup('reader');
+  const publicHome = await (await fetch(origin + '/')).text();
+  check(
+    /<h1[^>]*>Make your website/.test(publicHome),
+    'public homepage has readable content before JavaScript',
+  );
+  const signedHome = await (await fetch(origin + '/', { headers: { cookie: a.cookie } })).text();
+  check(
+    /name="robots" content="noindex/.test(signedHome),
+    'signed-in shell stays excluded from search',
+  );
   await request(null, 'session', 'GET', undefined, 401);
   await request(
     null,
