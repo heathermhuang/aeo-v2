@@ -17,6 +17,7 @@ try {
     '004_identity.sql',
     '005_legacy_archive.sql',
     '006_collection_domains.sql',
+    '007_agent_search.sql',
     '008_agent_access.sql',
   ]) {
     const sql = await readFile(new URL('../../db/aeo/' + name, import.meta.url), 'utf8'),

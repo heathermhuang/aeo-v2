@@ -202,12 +202,17 @@ export function tokenFrom(request: Request) {
     ?.slice(COOKIE.length + 1);
   return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : '';
 }
-export async function principal(request: Request) {
+export async function principal(
+  request: Request,
+  client: Pick<typeof db, 'query'> = db,
+  lock = false,
+) {
   const token = tokenFrom(request);
   if (!token) throw new AeoError(401, 'Sign in to continue.');
   const active = (
-    await db.query(
-      'SELECT u.user_id AS id,u.username AS email,u.password,s.password_hash FROM aeo_session s JOIN "user" u ON u.user_id=s.user_id JOIN aeo_identity i ON i.user_id=u.user_id AND i.email=u.username WHERE s.token_hash=$1 AND s.expires_at>now() AND u.deleted_at IS NULL',
+    await client.query(
+      'SELECT u.user_id AS id,u.username AS email,u.password,s.password_hash FROM aeo_session s JOIN "user" u ON u.user_id=s.user_id JOIN aeo_identity i ON i.user_id=u.user_id AND i.email=u.username WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp() AND u.deleted_at IS NULL' +
+        (lock ? ' FOR SHARE OF s,u,i' : ''),
       [digest(token)],
     )
   ).rows[0];
@@ -225,9 +230,16 @@ export async function workspace(userId: string, teamId: string, write = false, c
     throw new AeoError(403, 'Your role has read-only access.');
   return rows[0];
 }
-export async function site(userId: string, siteId: string, write = false, client: any = db) {
+export async function site(
+  userId: string,
+  siteId: string,
+  write = false,
+  client: any = db,
+  lock = false,
+) {
   const { rows } = await client.query(
-    'SELECT w.website_id AS id,w.name,w.domain,w.team_id AS "workspaceId",m.role FROM website w JOIN team t ON t.team_id=w.team_id JOIN team_user m ON m.team_id=t.team_id JOIN "user" u ON u.user_id=m.user_id AND u.deleted_at IS NULL WHERE w.website_id=$1 AND m.user_id=$2 AND w.deleted_at IS NULL AND t.deleted_at IS NULL',
+    'SELECT w.website_id AS id,w.name,w.domain,w.team_id AS "workspaceId",m.role FROM website w JOIN team t ON t.team_id=w.team_id JOIN team_user m ON m.team_id=t.team_id JOIN "user" u ON u.user_id=m.user_id AND u.deleted_at IS NULL WHERE w.website_id=$1 AND m.user_id=$2 AND w.deleted_at IS NULL AND t.deleted_at IS NULL' +
+      (lock ? ' FOR SHARE OF w,t,m' : ''),
     [siteId, userId],
   );
   if (!rows.length) throw new AeoError(404, 'Website not found.');

@@ -1,5 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
-import { Resolver } from 'node:dns/promises';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { crawlerPathSchema } from '../contracts/crawlers';
 import { parseRobots, checkRobotsAccess } from '../crawlers/robots';
@@ -14,12 +13,12 @@ import {
 import { LiekanError } from '../upstream/errors';
 import { acquireCrawlerLease, releaseCrawlerLease } from './leases';
 import { publicCrawlerProbe } from './public-probe';
+import { crawlerProofName, crawlerProofValue, hasCrawlerProof } from './domain-proof';
 
 export const crawlerCheckInput = z.strictObject({
   paths: z.array(crawlerPathSchema.shape.value).max(20),
 });
 export const crawlerDomainInput = z.strictObject({ action: z.enum(['create', 'verify']) });
-const txtName = (host: string) => `_liekan-verify.${host}`;
 interface CheckJob {
   id: string;
   website_id: string;
@@ -40,7 +39,7 @@ export async function crawlerDomain(actor: CrawlerActor, websiteId: string) {
     );
     return {
       hostname: host,
-      name: txtName(host),
+      name: crawlerProofName(host),
       expiresAt: row?.expires_at ?? null,
       verifiedAt: row?.verified_at ?? null,
     };
@@ -55,7 +54,7 @@ export async function changeCrawlerDomain(
     const website = await authorizeCrawler(tx, actor, websiteId, 'draft');
     const host = hostname(website.domain);
     if (action === 'verify') return { host, value: null };
-    const value = `liekan=${websiteId}:${randomBytes(24).toString('base64url')}`;
+    const value = crawlerProofValue(websiteId);
     await tx.execute(
       `INSERT INTO liekan_crawler_domain_verification(website_id,hostname,challenge_hash,expires_at,created_by)
       VALUES($1::uuid,$2,$3,now()+interval '24 hours',$4::uuid)
@@ -92,10 +91,7 @@ export async function verifyCrawlerDomain(websiteId: string, host: string) {
   );
   if (!row || (!row.verified_at && +new Date(row.expires_at) < Date.now()))
     throw new LiekanError('请先验证当前网站域名', 409);
-  const records = await new Resolver({ timeout: 2000, tries: 1 })
-    .resolveTxt(txtName(host))
-    .catch(() => []);
-  if (!records.some(parts => tokenHash(parts.join('')) === row.challenge_hash))
+  if (!(await hasCrawlerProof(host, row.challenge_hash)))
     throw new LiekanError('域名 TXT 验证尚未通过', 409);
   return row.challenge_hash as string;
 }

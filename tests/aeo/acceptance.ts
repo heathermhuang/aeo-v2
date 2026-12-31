@@ -136,6 +136,18 @@ async function main() {
   b.site = (
     await request(b, 'sites', 'POST', { workspaceId: b.workspace, domain: 'www.beta-aeo.com' }, 201)
   ).body.id;
+  const searchPath = 'sites/' + a.site + '/agent-search';
+  await request(null, searchPath, 'GET', undefined, 401);
+  await request(b, searchPath, 'GET', undefined, 404);
+  const unenrolled = (await request(a, searchPath)).body;
+  check(
+    !unenrolled.enrolled && !unenrolled.canCollect && !unenrolled.runs.length,
+    'new sites have no Agent search collection or saved evidence',
+  );
+  await request(a, searchPath + '/challenge', 'POST', undefined, 403);
+  await request(a, searchPath + '/challenge', 'POST', undefined, 403, {
+    origin: 'https://unrelated.example',
+  });
   const policy = (
     await db.query('SELECT allowed_hostnames FROM liekan_collection_policy WHERE website_id=$1', [
       a.site,
