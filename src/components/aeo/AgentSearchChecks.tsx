@@ -237,7 +237,42 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
     });
   }
 
-  if (!overview?.enrolled && !error) return null;
+  if (overview?.canApply)
+    return (
+      <section className={styles.setup} aria-label="Agent search pilot">
+        <h2>Join the documentation pilot</h2>
+        <p>
+          Three independent site owners can test how their public search answers a question, correct
+          a page and check again. You need DNS access and Search for Agents on {overview.hostname}.
+          Participation is free.
+        </p>
+        <p>
+          Approved questions go to your site’s public search endpoint. Your team can read the saved
+          questions, excerpts and reviews. You can withdraw at any time. Each site gets three runs
+          with up to ten questions per run.
+        </p>
+        <form
+          onSubmit={event => {
+            event.preventDefault();
+            void perform(async () => {
+              await post('apply', { hostname: overview.hostname, consent: true });
+              await refresh();
+            });
+          }}
+        >
+          <label className={styles.gscConfirm}>
+            <input type="checkbox" required />I represent the owner of {overview.hostname} and agree
+            to participate in this pilot.
+          </label>
+          <button className={styles.primary} disabled={busy}>
+            Start domain verification
+          </button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    );
+  if (!overview?.enrolled && !overview?.pending && !error) return null;
+  const showProof = overview?.canManage && (overview?.canCollect || overview?.pending);
   const canRun = Boolean(overview?.canManage && overview.canCollect && overview.proof?.verifiedAt);
   const allowance = overview?.remainingRuns;
   const canStart = canRun && (allowance ?? 0) > 0;
@@ -301,11 +336,13 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
                 data-active={overview.canCollect && Boolean(overview.proof?.verifiedAt)}
               >
                 <span aria-hidden="true" />
-                {overview.canCollect
-                  ? overview.proof?.verifiedAt
-                    ? 'DNS verified'
-                    : 'DNS verification required'
-                  : 'Collection paused'}
+                {overview.pending
+                  ? 'Pilot application · DNS required'
+                  : overview.canCollect
+                    ? overview.proof?.verifiedAt
+                      ? 'DNS verified'
+                      : 'DNS verification required'
+                    : 'Collection paused'}
               </span>
             </div>
           )}
@@ -345,7 +382,35 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
             {notice}
           </p>
         )}
-        {overview && (overview.runs.length > 0 || (overview.canManage && overview.canCollect)) && (
+        {overview?.pending && (
+          <p>
+            Publish the TXT record below and verify it to claim a place. You can join the waiting
+            list if all three places are filled.
+          </p>
+        )}
+        {overview?.applicant && (
+          <button
+            type="button"
+            className={styles.textButton}
+            disabled={busy}
+            onClick={() => {
+              if (
+                window.confirm(
+                  'Withdraw this website from the pilot? This stops future checks. Saved reports remain.',
+                )
+              )
+                void perform(async () => {
+                  await post('withdraw');
+                  setProofValue('');
+                  setView(undefined);
+                  await refresh();
+                });
+            }}
+          >
+            Withdraw from pilot
+          </button>
+        )}
+        {overview && (overview.runs.length > 0 || showProof) && (
           <div className={styles.searchToolbar}>
             {overview.runs.length > 0 && (
               <label className={styles.searchHistory}>
@@ -375,7 +440,7 @@ export default function AgentSearchChecks({ siteId, api }: { siteId: string; api
             {allowanceText && overview.canCollect && !view && (
               <p className={styles.searchAllowance}>{allowanceText}</p>
             )}
-            {overview.canManage && overview.canCollect && (
+            {showProof && (
               <details
                 className={styles.searchDnsEditor}
                 open={!overview.proof?.verifiedAt || undefined}

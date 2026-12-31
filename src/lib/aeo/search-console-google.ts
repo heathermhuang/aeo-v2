@@ -1,7 +1,15 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { AeoError } from './contracts';
-import { rowsOf, shift, type SearchReport, type windowFor } from './search-console-data';
+import {
+  earliest,
+  rowsOf,
+  shift,
+  today,
+  windowFor,
+  type Surface,
+  type SearchReport,
+} from './search-console-data';
 
 const scope = 'https://www.googleapis.com/auth/webmasters.readonly';
 const sites = 'https://www.googleapis.com/webmasters/v3/sites';
@@ -106,6 +114,46 @@ export async function propertyFor(access: string, host: string) {
     );
   return match;
 }
+async function googleRows(
+  access: string,
+  property: string,
+  host: string,
+  surface: Surface,
+  dimension: 'date' | 'page',
+  startDate: string,
+  endDate: string,
+) {
+  if (startDate > endDate) return [];
+  const request = {
+    type: surface,
+    scope: 'generativeAi',
+    dataState: 'final',
+    dimensions: [dimension],
+    startDate,
+    endDate,
+    rowLimit: dimension === 'page' ? 25 : 480,
+    dimensionFilterGroups: [
+      {
+        filters: [
+          {
+            dimension: 'page',
+            operator: 'includingRegex',
+            expression: '^https://' + host.replaceAll('.', '\\.') + '/',
+          },
+        ],
+      },
+    ],
+  };
+  const data = await google(sites + '/' + encodeURIComponent(property) + '/searchAnalytics/query', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  return rowsOf(data, host, startDate, endDate, dimension).sort((a, b) =>
+    dimension === 'date' ? a.key.localeCompare(b.key) : b.clicks - a.clicks,
+  );
+}
+
 export async function collect(
   access: string,
   property: string,
@@ -113,40 +161,8 @@ export async function collect(
   range: ReturnType<typeof windowFor>,
 ): Promise<SearchReport> {
   const { previousStart, start, end, surface } = range;
-  async function query(dimension: 'date' | 'page', startDate: string, endDate: string) {
-    if (startDate > endDate) return [];
-    const request = {
-      type: surface,
-      scope: 'generativeAi',
-      dataState: 'final',
-      dimensions: [dimension],
-      startDate,
-      endDate,
-      rowLimit: dimension === 'page' ? 25 : 56,
-      dimensionFilterGroups: [
-        {
-          filters: [
-            {
-              dimension: 'page',
-              operator: 'includingRegex',
-              expression: '^https://' + host.replaceAll('.', '\\.') + '/',
-            },
-          ],
-        },
-      ],
-    };
-    const data = await google(
-      sites + '/' + encodeURIComponent(property) + '/searchAnalytics/query',
-      {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' },
-        body: JSON.stringify(request),
-      },
-    );
-    return rowsOf(data, host, startDate, endDate, dimension).sort((a, b) =>
-      dimension === 'date' ? a.key.localeCompare(b.key) : b.clicks - a.clicks,
-    );
-  }
+  const query = (dimension: 'date' | 'page', from: string, to: string) =>
+    googleRows(access, property, host, surface, dimension, from, to);
   const [days, pages, previousPages] = await Promise.all([
     query('date', previousStart, end),
     query('page', start, end),
@@ -185,4 +201,59 @@ export function openCredential(value: string, binding: string[]) {
   } catch {
     throw reconnect();
   }
+}
+
+export async function scheduledReport(
+  access: string,
+  property: string,
+  host: string,
+  surface: Surface,
+) {
+  const yesterday = shift(today(), -1);
+  const start = [earliest, shift(yesterday, -479)].sort()[1];
+  const history = await googleRows(access, property, host, surface, 'date', start, yesterday);
+  const end = history.at(-1)?.key;
+  if (!end) return null;
+  const range = windowFor({ surface, end, days: 28 });
+  const page = (from: string, to: string) =>
+    googleRows(access, property, host, surface, 'page', from, to);
+  const [pages, previousPages] = await Promise.all([
+    page(range.start, end),
+    page(range.previousStart, shift(range.start, -1)),
+  ]);
+  const daily: SearchReport = {
+    ...range,
+    days: history.filter(d => d.key >= range.previousStart),
+    pages,
+    previousPages,
+    property,
+    source: 'Google API',
+    fetchedAt: new Date().toISOString(),
+  };
+  return { daily, history };
+}
+
+export async function inspectHome(access: string, property: string, host: string) {
+  const data = await google('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      siteUrl: property,
+      inspectionUrl: 'https://' + host + '/',
+      languageCode: 'en-US',
+    }),
+  });
+  const status = z
+    .object({
+      inspectionResult: z.object({
+        indexStatusResult: z.object({
+          verdict: z.string().max(48).optional(),
+          coverageState: z.string().max(300).optional(),
+          lastCrawlTime: z.string().max(64).optional(),
+          indexingState: z.string().max(80).optional(),
+        }),
+      }),
+    })
+    .parse(data).inspectionResult.indexStatusResult;
+  return { ...status, checkedAt: new Date().toISOString() };
 }

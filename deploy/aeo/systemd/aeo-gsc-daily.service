@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh opted-in AEO Google Search Console reports
+Requires=docker.service
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/aeo-v2
+ExecStart=/usr/bin/docker compose -f compose.yml -f compose.production.yml exec -T app node dist/aeo-gsc-daily.mjs --run
+TimeoutStartSec=1h

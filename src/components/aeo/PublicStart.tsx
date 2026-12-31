@@ -17,7 +17,10 @@ export default function PublicStart({
   const [result, setResult] = useState<PublicCheck | null>(initial?.result || null);
   // Server HTML is readable immediately. Enable actions once React can handle them.
   const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
+  useEffect(() => {
+    setReady(true);
+    if (location.hash === '#pilot') document.getElementById('pilot')?.setAttribute('open', '');
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function check(event: FormEvent<HTMLFormElement>) {
@@ -104,6 +107,25 @@ export default function PublicStart({
           </div>
           <small>Public HTTPS pages only. Queries and fragments are excluded.</small>
         </form>
+        <details id="pilot" className={styles.pilotInvite}>
+          <summary>Run a documentation site? Join the free pilot</summary>
+          <p>
+            We’re looking for three independent owners to check how AI agents find answers in their
+            documentation. Compare the top three passages before and after a correction. You’ll need
+            DNS access and a public Search for Agents endpoint.
+          </p>
+          <p>
+            Create a private workspace, add your documentation hostname and open Crawl access to opt
+            in. No payment details are needed.
+          </p>
+          <button
+            className={styles.secondary}
+            disabled={!ready}
+            onClick={() => onAccount('signup', { url, result })}
+          >
+            Create a pilot workspace
+          </button>
+        </details>
         {busy && <p role="status">Checking the page response, title and crawl instructions…</p>}
         {error && (
           <p className={styles.error} role="alert">

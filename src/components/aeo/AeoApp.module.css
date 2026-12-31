@@ -1836,12 +1836,12 @@
   gap: 12px;
   margin-top: 12px;
 }
-.gsc .gscConfirm {
+.app .gscConfirm {
   display: flex;
   align-items: center;
   min-height: 44px;
 }
-.gsc .gscConfirm input {
+.app .gscConfirm input {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
@@ -1871,3 +1871,13 @@
   flex: 1;
   border-radius: 2px 2px 0 0;
 }
+.gscDaily,.gscGuidance {display:grid;gap:12px;padding:16px;background:var(--soft);border-radius:6px}
+.gscDaily strong,.gscGuidance strong {font-weight:550}
+.gscDaily p,.gscGuidance p {margin-top:4px;max-width:78ch}
+.gscForm button[aria-pressed=true] {background:var(--accent);color:white}
+.gscBar {display:block;height:4px;background:var(--accent);border-radius:2px;margin-top:4px}
+.gscDaily button {justify-self:start}
+
+.pilotInvite{max-width:62ch;font-size:14px}
+.pilotInvite summary{min-height:44px;cursor:pointer;color:var(--accent);font-weight:500}
+.pilotInvite p{margin-bottom:14px}

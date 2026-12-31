@@ -125,7 +125,13 @@ export default function AeoApp({ anonymous = false }: { anonymous?: boolean }) {
           if (target?.team === workspaceId && data.sites.some(s => s.id === target.site)) {
             setSiteId(target.site);
             setView('traffic');
-          } else setSiteId(data.sites[0]?.id || '');
+          } else {
+            setSiteId(data.sites[0]?.id || '');
+            if (location.hash === '#pilot' && data.sites.length) {
+              setView('crawl');
+              history.replaceState(null, '', location.pathname);
+            }
+          }
           if (startingDomain && !data.sites.some(s => s.domain === startingDomain)) setAdding(true);
         }
       })

@@ -142,6 +142,9 @@ export type SearchRun = SearchRunSummary & {
 export type SearchOverview = {
   hostname: string;
   enrolled: boolean;
+  canApply?: boolean;
+  applicant?: boolean;
+  pending?: boolean;
   canCollect: boolean;
   canManage: boolean;
   remainingRuns: number | null;

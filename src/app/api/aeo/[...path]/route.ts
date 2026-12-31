@@ -141,6 +141,8 @@ async function handle(request: Request, { params }: { params: Promise<{ path: st
           return json(await checks.run(uuid.parse(path[4])));
       }
       if (method === 'POST' && path.length === 4) {
+        if(path[3]==='apply')return json(await checks.apply(await body(request)),201);
+        if(path[3]==='withdraw')return json(await checks.withdraw());
         if (path[3] === 'challenge') return json(await checks.createProof(), 201);
         if (path[3] === 'verify') return json(await checks.verifyProof());
         if (path[3] === 'runs') return json(await checks.start(await body(request)));

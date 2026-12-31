@@ -35,6 +35,7 @@ await build({
 await build({
   entryPoints: {
     'aeo-crawler-ranges': 'src/lib/aeo/crawler-ranges-cli.ts',
+    'aeo-gsc-daily': 'src/lib/aeo/gsc-daily-cli.ts',
     'aeo-origin-crawl': 'src/lib/aeo/origin-crawl-cli.ts',
   },
   outdir: 'dist',
@@ -43,7 +44,7 @@ await build({
   platform: 'node',
   target: 'node22',
   format: 'esm',
-  external: ['@prisma/adapter-pg', '@prisma/client', 'pg', 'pg-native', 'zod'],
+  external: ['@prisma/adapter-pg', '@prisma/client', 'pg', 'pg-native'],
   banner: {
     js: "import { createRequire } from 'node:module'; const require=createRequire(import.meta.url);",
   },

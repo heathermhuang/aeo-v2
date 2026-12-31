@@ -44,6 +44,7 @@ export function agentSearchFor(
     const website = await site(user.id, siteId, write, tx, true);
     return {
       userId: user.id,
+      owner: website.role === 'team-owner',
       hostname: website.domain as string,
       canManage: ['team-owner', 'team-manager'].includes(website.role),
       key: [website.workspaceId as string, siteId, website.domain as string],
@@ -58,6 +59,56 @@ export function agentSearchFor(
         scope.key,
       )
     ).rows[0] as { enabled: boolean } | undefined;
+  }
+
+  async function signup(tx: PoolClient, scope: Scope) {
+    return (
+      await tx.query(
+        'SELECT owner_id,verified_at,withdrawn_at FROM aeo_pilot_signup WHERE ' + scopeFilter,
+        scope.key,
+      )
+    ).rows[0];
+  }
+  async function proofAccess(tx: PoolClient, scope: Scope) {
+    const entry = await signup(tx, scope);
+    if (
+      collecting() &&
+      scope.owner &&
+      entry?.owner_id === scope.userId &&
+      !entry.verified_at &&
+      !entry.withdrawn_at
+    )
+      return true;
+    await requireCollection(tx, scope);
+    return false;
+  }
+  async function admit(tx: PoolClient, scope: Scope) {
+    await tx.query('SELECT pg_advisory_xact_lock(12800049)');
+    const entry = await signup(tx, scope);
+    if (!entry || entry.withdrawn_at || entry.owner_id !== scope.userId || entry.verified_at)
+      throw new AeoError(409, 'Pilot request changed. Reload this website.');
+    const slots = (
+      await tx.query(
+        'SELECT owner_id,workspace_id,hostname FROM aeo_pilot_signup WHERE verified_at IS NOT NULL AND withdrawn_at IS NULL',
+      )
+    ).rows;
+    if (slots.length >= 3)
+      throw new AeoError(409, 'All three places are filled. Your request is on the waiting list.');
+    if (
+      slots.some(
+        row =>
+          row.owner_id === scope.userId ||
+          row.workspace_id === scope.key[0] ||
+          row.hostname === scope.hostname,
+      )
+    )
+      throw new AeoError(409, 'The pilot allows one place per owner, team and hostname.');
+    await tx.query('UPDATE aeo_pilot_signup SET verified_at=now() WHERE ' + scopeFilter, scope.key);
+    await tx.query(
+      `INSERT INTO aeo_agent_search_enrollment(workspace_id,website_id,hostname,enabled) VALUES($1,$2,$3,true)
+    ON CONFLICT(workspace_id,website_id,hostname) DO NOTHING`,
+      scope.key,
+    );
   }
 
   async function requireCollection(tx: PoolClient, scope: Scope) {
@@ -134,7 +185,10 @@ export function agentSearchFor(
       transaction(async tx => {
         const scope = await scoped(tx);
         const pilot = await enrollment(tx, scope);
-        const domain = pilot && (await proof(tx, scope));
+        const entry = await signup(tx, scope);
+        const ownEntry = entry && scope.owner && scope.userId === entry.owner_id;
+        const pending = ownEntry && !entry.withdrawn_at && !entry.verified_at;
+        const domain = (pilot || pending) && (await proof(tx, scope));
         const used =
           pilot && scope.canManage
             ? ((
@@ -152,6 +206,15 @@ export function agentSearchFor(
         return {
           hostname: scope.hostname,
           enrolled: Boolean(pilot),
+          canApply: Boolean(
+            scope.owner &&
+              collecting() &&
+              !entry &&
+              !pilot &&
+              !/(^|\.)aeo\.io$/i.test(scope.hostname),
+          ),
+          applicant: Boolean(ownEntry && !entry.withdrawn_at),
+          pending: Boolean(pending && collecting()),
           canManage: scope.canManage,
           canCollect: Boolean(pilot?.enabled && collecting()),
           remainingRuns: used === null ? null : Math.max(0, siteLimit - used),
@@ -166,10 +229,49 @@ export function agentSearchFor(
         } satisfies SearchOverview;
       }),
     run: (id: string) => transaction(async tx => readRun(tx, await scoped(tx), id)),
+    async apply(input: unknown) {
+      return transaction(async tx => {
+        const scope = await scoped(tx, true);
+        const data = input as { hostname?: string; consent?: boolean };
+        if (!collecting() || !scope.owner || /(^|\.)aeo\.io$/i.test(scope.hostname))
+          throw new AeoError(403, 'Only an independent site owner can apply.');
+        if (data?.hostname !== scope.hostname || data?.consent !== true)
+          throw new AeoError(400, 'Confirm your hostname and pilot consent.');
+        await tx.query('SELECT pg_advisory_xact_lock(12800049)');
+        if ((await enrollment(tx, scope)) || (await signup(tx, scope)))
+          throw new AeoError(
+            409,
+            'This website has a prior pilot record. Contact support for help.',
+          );
+        await tx.query(
+          'INSERT INTO aeo_pilot_signup(workspace_id,website_id,hostname,owner_id) VALUES($1,$2,$3,$4)',
+          [...scope.key, scope.userId],
+        );
+        return { pending: true };
+      });
+    },
+    async withdraw() {
+      return transaction(async tx => {
+        const scope = await scoped(tx, true);
+        await tx.query('SELECT pg_advisory_xact_lock(12800049)');
+        const entry = await signup(tx, scope);
+        if (!scope.owner || entry?.owner_id !== scope.userId)
+          throw new AeoError(403, 'Only the enrolling owner can withdraw.');
+        await tx.query(
+          'UPDATE aeo_pilot_signup SET withdrawn_at=now() WHERE ' + scopeFilter,
+          scope.key,
+        );
+        await tx.query(
+          'UPDATE aeo_agent_search_enrollment SET enabled=false WHERE ' + scopeFilter,
+          scope.key,
+        );
+        return { withdrawn: true };
+      });
+    },
     async createProof() {
       return transaction(async tx => {
         const scope = await scoped(tx, true);
-        await requireCollection(tx, scope);
+        await proofAccess(tx, scope);
         const value = crawlerProofValue(siteId);
         // Reuse the crawler proof store with the exact hostname as declared in AEO.
         const { rows } = await tx.query(
@@ -191,7 +293,7 @@ export function agentSearchFor(
     async verifyProof() {
       const prepared = await transaction(async tx => {
         const scope = await scoped(tx, true);
-        await requireCollection(tx, scope);
+        await proofAccess(tx, scope);
         const record = await proof(tx, scope);
         if (!record || (!record.active && !record.verifiedAt))
           throw new AeoError(409, 'Create a new DNS challenge.');
@@ -204,7 +306,7 @@ export function agentSearchFor(
         );
       return transaction(async tx => {
         const scope = await scoped(tx, true);
-        await requireCollection(tx, scope);
+        const pending = await proofAccess(tx, scope);
         if (scope.key.join('/') !== prepared.key.join('/'))
           throw new AeoError(409, 'The website changed. Verify the current hostname.');
         const result = await tx.query(
@@ -216,6 +318,7 @@ export function agentSearchFor(
         );
         if (!result.rowCount)
           throw new AeoError(409, 'The DNS challenge changed. Verify the current record.');
+        if (pending) await admit(tx, scope);
         return { name: crawlerProofName(scope.hostname), ...result.rows[0] };
       });
     },
