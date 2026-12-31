@@ -1373,6 +1373,7 @@ export default function AeoApp({ anonymous = false }: { anonymous?: boolean }) {
                 ? `${report.window} · Updated ${stamp(report.generatedAt)}`
                 : 'Your website data is private'}
             </span>
+            <a href="/privacy">Privacy policy</a>
             <a href="https://github.com/heathermhuang/aeo-v2">Built on GEOInflow & Umami</a>
           </footer>
         </main>

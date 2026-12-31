@@ -99,6 +99,10 @@ async function main() {
     /<h1[^>]*>Make your website/.test(publicHome),
     'public homepage has readable content before JavaScript',
   );
+  check(
+    publicHome.includes('href="/privacy"') && publicHome.includes('Connect Google Search Console'),
+    'public homepage describes the Google integration and links its policy',
+  );
   const signedHome = await (await fetch(origin + '/', { headers: { cookie: a.cookie } })).text();
   check(
     /name="robots" content="noindex/.test(signedHome),

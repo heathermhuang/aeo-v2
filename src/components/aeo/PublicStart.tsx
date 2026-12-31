@@ -75,7 +75,10 @@ export default function PublicStart({
           <br />
           easier to discover.
         </h1>
-        <p>Check a public page and get a practical next step. No account needed.</p>
+        <p>
+          Check a public page for free. Connect Google Search Console in your workspace to compare
+          AI search impressions, clicks and top pages.
+        </p>
         <form onSubmit={check} className={styles.publicForm}>
           <label htmlFor="starting-url">Website URL</label>
           <div>
@@ -156,7 +159,7 @@ export default function PublicStart({
         )}
       </div>
       <footer className={styles.authFooter}>
-        <span>AEO</span>
+        <a href="/privacy">Privacy policy</a>
         <a href="https://github.com/heathermhuang/aeo-v2">Source & licenses</a>
       </footer>
     </main>
