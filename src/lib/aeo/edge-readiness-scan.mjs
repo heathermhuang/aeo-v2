@@ -1,3 +1,5 @@
+import { webBotHeaders } from './edge-web-bot-auth.mjs';
+
 const SCANNER = 'https://isitagentready.com/api/scan';
 const MAX_REPORT_BYTES = 768 * 1024;
 
@@ -145,11 +147,13 @@ export async function scanReadiness(input, request, env, fetcher = fetch) {
     throw new ReadinessError(429, 'The scanner is busy. Try again in a minute.');
   }
   try {
+    const body = JSON.stringify({ url: url.href });
+    const signature = env.AEO_READINESS_BOT_KEY ? await webBotHeaders(env.AEO_READINESS_BOT_KEY, SCANNER, body) : {};
     const response = await fetcher(SCANNER, {
       // Workers supports manual redirects. A non-2xx response is rejected below.
       method: 'POST', redirect: 'manual',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ url: url.href }),
+      headers: { 'content-type': 'application/json', accept: 'application/json', ...signature },
+      body,
       signal: AbortSignal.timeout(35000),
     });
     if (response.status === 429) throw new ReadinessError(429, 'The upstream scanner is busy. Try again in a minute.');

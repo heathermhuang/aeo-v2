@@ -63,3 +63,31 @@ bounded and responses use `Cache-Control: no-store`.
 After deployment, check a relevant query, a query with no matches, the
 discovery metadata, and the official scanner's Search for Agents result.
 Run the standard scored readiness checks in the same audit.
+
+### Non-commerce agent access
+
+The Poppy manifest links to the public REST and MCP interfaces for signed-out
+use. The default document provides website-only discovery for draft 0.1 and
+links to 1.0. The 1.0 document lists the public interfaces and AEO issuer
+when OAuth is enabled. Poppy does not use AEO account sessions.
+
+Supply a dedicated Ed25519 private JWK in the Worker secret
+`AEO_READINESS_BOT_KEY`. The Worker signs the verification directory and
+its requests to the fixed upstream readiness scanner. Upload the secret with
+the candidate version. Confirm the older version remains available for
+rollback and verify signatures against the published public key.
+
+The OAuth service uses the existing origin PostgreSQL and migration 008.
+Generate a separate Ed25519 private key on the origin and supply its
+base64-encoded PKCS#8 DER as `AEO_AGENT_ACCESS_SIGNING_KEY`. Deploy the qualified
+origin image before setting the Worker's `AEO_AGENT_AUTH=true`. Keep both
+production Compose files in the origin deployment command. The Worker
+allows the origin service paths only through documented public endpoints.
+
+Verify public issuer and resource metadata, a missing-token challenge and
+a user-claimed registration under an operator account. Verify claim replay,
+revocation and private-account denial. Exercise the loopback authorization
+code flow with S256, confirm the authorized scan shares the public rate
+limit, and rerun the independent readiness scanner. Disable the Worker flag
+before origin rollback. The previous origin image can use the existing DB
+with migration 008 retained.

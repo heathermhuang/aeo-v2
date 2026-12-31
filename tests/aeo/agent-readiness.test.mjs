@@ -203,3 +203,163 @@ test('advertises the search URL in HTML and negotiated Markdown and includes the
  const search=await dispatch('/.well-known/search?q=sitemap',{},env,'https://aeo-v2-edge.synthetic.workers.dev');
  assert.equal(search.status,401);
 });
+
+test('Poppy discovers and invokes AEO’s signed-out public interfaces', async () => {
+  const poppy = await read('/.well-known/poppy.json');
+  assert.equal(poppy.protocol_version, '0.1');
+  assert.deepEqual(poppy.web, {});
+  const current = await read(new URL(poppy.supported_versions['1.0']).pathname);
+  assert.equal(current.protocol_version, '1.0');
+  assert.deepEqual(current.organization, poppy.organization);
+  assert.equal(poppy.organization.domain, 'aeo.io');
+  assert.equal((await dispatch(new URL(current.apis[0].url).pathname)).status, 200);
+
+  const { result } = await (await post(new URL(current.apis[1].url).pathname,
+    rpc('tools/list'), { 'poppy-session': 'ignored-by-public-interface', 'poppy-version': '1.0' })).json();
+  assert.equal(result.tools[0].name, 'scan_site');
+
+  const privateOperation = await dispatch('/api/aeo/logout', {
+    method: 'POST', headers: { 'poppy-session': 'ignored-by-public-interface' },
+  });
+  assert.equal(privateOperation.status, 403);
+});
+
+test('verifies both the Web Bot Auth directory and an actual outbound scan request', async () => {
+  const signingKey = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
+  const bindings = { ...env, AEO_READINESS_BOT_KEY: JSON.stringify(await crypto.subtle.exportKey('jwk', signingKey.privateKey)) };
+  const route = '/.well-known/http-message-signatures-directory';
+  assert.equal((await dispatch(route)).status, 404);
+  const directory = await dispatch(route, {}, bindings);
+  const directoryBody = await directory.text();
+  assert.equal(directory.status, 200);
+  assert.equal(directory.headers.get('content-type'), 'application/http-message-signatures-directory+json');
+  const { keys: [publicJwk] } = JSON.parse(directoryBody);
+  assert.equal(publicJwk.d, undefined);
+  const key = await crypto.subtle.importKey('jwk', publicJwk, 'Ed25519', false, ['verify']);
+
+  async function verify(headers, components, body, tag) {
+    const input = headers.get('signature-input').slice('sig1='.length);
+    const signature = Buffer.from(headers.get('signature').match(/^sig1=:([^:]+):$/)[1], 'base64');
+    assert.ok(input.includes('keyid="' + publicJwk.kid + '"'));
+    assert.match(input, new RegExp('tag="' + tag + '"$'));
+    assert.equal(headers.get('content-digest'), 'sha-256=:' + createHash('sha256').update(body).digest('base64') + ':');
+    const message = [...components, ['"content-digest"', headers.get('content-digest')]];
+    if (tag === 'web-bot-auth') message.push(['"signature-agent"', '"https://aeo.io"']);
+    message.push(['"@signature-params"', input]);
+    const canonicalized = message.map(([name, value]) => name + ': ' + value).join('\n');
+    assert.ok(await crypto.subtle.verify('Ed25519', key, signature, Buffer.from(canonicalized)));
+    assert.equal(await crypto.subtle.verify('Ed25519', key, signature, Buffer.from(canonicalized + '!')), false);
+  }
+
+  await verify(directory.headers, [['"@authority";req', 'aeo.io'],
+    ['"content-type"', directory.headers.get('content-type')]], directoryBody, 'http-message-signatures-directory');
+  const { scanReadiness } = await import('../../src/lib/aeo/edge-readiness-scan.mjs');
+  await scanReadiness(base, new Request(base), bindings, async (url, request) => {
+    assert.equal(url, 'https://isitagentready.com/api/scan');
+    assert.equal(new Headers(request.headers).get('signature-agent'), '"https://aeo.io"');
+    await verify(new Headers(request.headers), [['"@method"', 'POST'], ['"@authority"', 'isitagentready.com'],
+      ['"@path"', '/api/scan']], request.body, 'web-bot-auth');
+    return Response.json(successfulResult);
+  });
+});
+
+test('OAuth discovery routes only to the scoped authorization service and protected scan', async () => {
+  const bindings = { ...env, AEO_AGENT_AUTH: 'true' };
+  const protectedPath = '/api/agent-readiness/authorized-scan';
+  const lookup = '/.well-known/oauth-protected-resource';
+  const token = 'aeor_' + 'r'.repeat(43);
+  const api = await dispatch(protectedPath, { method: 'POST' }, bindings);
+  assert.equal(api.status, 401);
+  assert.ok(api.headers.get('www-authenticate').includes(base + lookup + protectedPath));
+  assert.equal((await dispatch('/auth.md')).status, 404);
+  assert.match(await (await dispatch('/auth.md', {}, bindings)).text(), /^# auth.md/);
+  assert.equal((await dispatch('/api/aeo/agent-access/verify', {}, bindings)).status, 404);
+
+  const [prm, scoped, oauth, poppy] = await Promise.all([
+    lookup, lookup + protectedPath, '/.well-known/oauth-authorization-server', '/.well-known/poppy-1.0.json',
+  ].map(path => dispatch(path, {}, bindings).then(response => response.json())));
+  assert.equal(prm.resource, base);
+  assert.deepEqual(prm.authorization_servers, [oauth.issuer]);
+  assert.equal(scoped.resource, base + protectedPath);
+  assert.ok(oauth.protected_resources.includes(base));
+  assert.deepEqual(poppy.auth, { issuer: base, disabled: true });
+  assert.deepEqual(oauth.code_challenge_methods_supported, ['S256']);
+
+  const original = globalThis.fetch;
+  const events = [];
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    events.push(url.host + url.pathname);
+    if (url.pathname.endsWith('/verify')) {
+      assert.equal(input.headers.get('authorization'), null);
+      assert.equal(input.headers.get('cookie'), null);
+      assert.equal(new URLSearchParams(await input.text()).get('token'), token);
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname.endsWith('/oauth-authorize')) {
+      assert.equal(url.searchParams.get('client_id'), 'aeo-readiness-cli');
+      assert.equal(input.headers.get('cookie'), 'test-session=1');
+      return new Response('Consent');
+    }
+    assert.equal(url.host, 'isitagentready.com');
+    assert.equal(options.headers.authorization, undefined);
+    return Response.json(successfulResult);
+  };
+  try {
+    assert.equal(await (await dispatch('/oauth2/authorize?client_id=aeo-readiness-cli',
+      { headers: { cookie: 'test-session=1' } }, bindings)).text(), 'Consent');
+    const response = await dispatch(protectedPath, { method: 'POST',
+      headers: { authorization: 'Bearer ' + token, cookie: 'omit-session=1', 'content-type': 'application/json' },
+      body: JSON.stringify({ url: base }) }, bindings);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).level, 5);
+    assert.deepEqual(events, ['staging.aeo.io/api/aeo/agent-access/oauth-authorize',
+      'staging.aeo.io/api/aeo/agent-access/verify', 'isitagentready.com/api/scan']);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('both advertised Auth.md registration formats use the same account approval flow', async () => {
+  const bindings = { ...env, AEO_AGENT_AUTH: 'true' };
+  const discovery = await (await dispatch('/.well-known/oauth-authorization-server', {}, bindings)).json();
+  assert.deepEqual(discovery.agent_auth.identity_types_supported, ['service_auth', 'identity_assertion']);
+  assert.deepEqual(discovery.agent_auth.identity_assertion.assertion_types_supported, ['verified_email']);
+  const modern = { type: 'service_auth', login_hint: 'owner@example.com' };
+  const legacy = { type: 'identity_assertion', assertion_type: 'verified_email', assertion: 'owner@example.com' };
+  const original = globalThis.fetch;
+  try {
+    const calls = [];
+    globalThis.fetch = async request => {
+      assert.equal(new URL(request.url).pathname, '/api/aeo/agent-access/register');
+      assert.equal(request.headers.has('cookie'), false);
+      const input = await request.json();
+      calls.push(input);
+      if (input.type !== 'service_auth') return Response.json({ error: 'invalid_request' }, { status: 400 });
+      return Response.json({
+        registration_type: 'service_auth', claim_token: 'fixture-only',
+        claim: { user_code: '123456', verification_uri: base + '/agent/authorize' },
+      }, { status: 201 });
+    };
+    const register = (body, path = '/agent/identity', origin = base) => dispatch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin, cookie: 'not-for-agent-registration=1' },
+      body: JSON.stringify(body),
+    }, bindings);
+    const modernReceipt = await register(modern);
+    assert.equal(modernReceipt.status, 201);
+    assert.equal((await modernReceipt.json()).registration_type, 'service_auth');
+    const legacyReceipt = await register(legacy, '/agent/auth');
+    assert.equal(legacyReceipt.status, 200);
+    const body = await legacyReceipt.json();
+    assert.equal(body.registration_type, 'email-verification');
+    assert.equal(body.claim.user_code, '123456');
+    assert.equal(body.access_token, undefined);
+    assert.deepEqual(calls, [modern, modern]);
+    assert.equal((await register({ ...legacy, assertion_type: 'id-jag' })).status, 400);
+    assert.equal((await register({ ...legacy, bypass: true })).status, 400);
+    assert.equal((await register(legacy, '/agent/identity', 'https://unrelated.example')).status, 403);
+  } finally {
+    globalThis.fetch = original;
+  }
+});

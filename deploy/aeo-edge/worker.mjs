@@ -5,6 +5,7 @@ var __name = (target, value) => __defProp(target, "name", { value, configurable:
 // ../deploy/aeo-edge/worker.mjs
 import { timingSafeEqual } from "node:crypto";
 import { handleReadiness, readinessApplies, readinessFooter, readinessHead, readinessLinks } from "./readiness.mjs";
+import { agentAccessApplies, handleAgentAccess } from "./agent-access.mjs";
 var json = /* @__PURE__ */ __name((value, status = 200) => Response.json(value, { status, headers: { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } }), "json");
 var LEGACY_AUTH = /* @__PURE__ */ new Set(["/api/auth/login", "/api/auth/magic-link", "/api/auth/magic-link/consume", "/api/auth/recover", "/api/auth/password-reset", "/api/auth/password-reset/confirm", "/api/session", "/api/logout", "/api/auth/session/rotate", "/api/auth/logout-all", "/api/shared-report/resolve"]);
 var PUBLIC_PAGES = /* @__PURE__ */ new Set(["/"]);
@@ -43,23 +44,26 @@ function preserveGaCsp(response) {
   const csp=value.replace(/script-src ([^;]*)/, (all, sources) => sources.includes('https://www.googletagmanager.com') ? all : all+' https://www.googletagmanager.com');
   response.headers.set('content-security-policy',csp);
 }
-async function forwardV2(request, env, transport) {
+async function forwardV2(request, env, transport, agentAction) {
   if (!/^[a-f0-9]{64}$/.test(env.AEO_EDGE_ORIGIN_KEY || "")) return json({ error: "Origin unavailable" }, 503);
   const incoming = new URL(request.url), origin = new URL(env.AEO_ORIGIN_URL);
   if (origin.origin !== "https://staging.aeo.io") return json({ error: "Origin unavailable" }, 503);
   const canonical = new URL(env.AEO_CANONICAL_ORIGIN);
   if (!["https://staging.aeo.io", "https://aeo.io"].includes(canonical.origin)) return json({ error: "Origin unavailable" }, 503);
+  const machineAgent = Boolean(agentAction && !["authorize", "oauth-authorize"].includes(agentAction));
+  const providedOrigin = request.headers.get("origin");
   if (!["GET", "HEAD", "OPTIONS"].includes(request.method) && incoming.pathname !== "/api/send") {
-    if (request.headers.get("origin") !== incoming.origin) return json({ error: "Use the same website origin" }, 403);
+    if ((!machineAgent || providedOrigin) && providedOrigin !== incoming.origin) return json({ error: "Use the same website origin" }, 403);
   }
   const headers = cleanHeaders(request.headers);
+  if (machineAgent) headers.delete("cookie");
   const clientIp = request.headers.get("cf-connecting-ip");
   if (clientIp && clientIp.length <= 45 && /^[0-9a-f:.]+$/i.test(clientIp)) headers.set("x-aeo-client-ip", clientIp);
   headers.set("x-aeo-origin-key", env.AEO_EDGE_ORIGIN_KEY);
   headers.set("x-aeo-public-host", canonical.host);
   if (incoming.pathname !== "/api/send" && request.headers.get("origin") === incoming.origin) headers.set("origin", canonical.origin);
-  origin.pathname = incoming.pathname;
-  origin.search = incoming.search;
+  origin.pathname = agentAction ? "/api/aeo/agent-access/" + agentAction : incoming.pathname;
+  origin.search = agentAction && agentAction !== "oauth-authorize" ? "" : incoming.search;
   const upstream = await transport(new Request(new Request(origin, request), { headers, redirect: "manual", signal: AbortSignal.timeout(6e4) }));
   const response = new Response(upstream.body, upstream);
   response.headers.delete("www-authenticate");
@@ -92,6 +96,14 @@ var worker_default = {
       if (!["observe", "freeze", "production"].includes(env.AEO_EDGE_MODE)) return json({ error: "Release unavailable" }, 503);
       const path = url.pathname;
       const readiness = env.AEO_AGENT_READINESS === "true" && env.AEO_EDGE_MODE === "production";
+      if (path === "/api/aeo/agent-access" || path.startsWith("/api/aeo/agent-access/"))
+        return json({ error: "Resource not found" }, 404);
+      if (readiness && !preview && agentAccessApplies(path)) {
+        if (env.AEO_AGENT_AUTH !== "true") return json({ error: "Resource not found" }, 404);
+        return await handleAgentAccess(request, env, path,
+          (request, action) => forwardV2(request, env, fetch, action),
+          request => handleReadiness(request, env, "/api/agent-readiness/scan"));
+      }
       if (readiness && readinessApplies(path, request)) {
         const result = await handleReadiness(request, env, path);
         if (!preview) return result;

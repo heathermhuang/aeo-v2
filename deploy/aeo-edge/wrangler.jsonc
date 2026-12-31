@@ -16,6 +16,7 @@
   "ratelimits": [{"name": "AEO_READINESS_RATE", "namespace_id": "16991847", "simple": {"limit": 8, "period": 60}}],
   "vars": {
     "AEO_AGENT_READINESS": "false",
+    "AEO_AGENT_AUTH": "false",
     "AEO_EDGE_MODE": "observe",
     "AEO_ORIGIN_URL": "https://staging.aeo.io",
     "AEO_CANONICAL_ORIGIN": "https://staging.aeo.io",
