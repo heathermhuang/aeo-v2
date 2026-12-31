@@ -382,6 +382,7 @@ try {
   await page.goto(auth.searchParams.get('redirect_uri') + '?' + new URLSearchParams(grant));
   await expect(gsc(page).getByText('Refresh from Google')).toBeVisible();
   assert.equal((await desktop.request.post(finish, { headers, data: grant })).status(), 409);
+  await gsc(page).getByLabel('End date (Pacific)').fill('2026-11-24');
   await gsc(page).getByText('Refresh from Google').click();
   await expect(
     gsc(page).getByText('/docs/guide (parameters hidden)', { exact: true }),
@@ -403,7 +404,9 @@ try {
   ).toBeVisible();
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await mobile.screenshot({ path: join(output, 'google-phone.png'), fullPage: true });
+  await expect(gsc(mobile).getByLabel('End date (Pacific)')).toHaveValue('2026-11-24');
   await gsc(mobile).getByLabel('Search type').selectOption('discover');
+  await gsc(mobile).getByLabel('Period').selectOption('7');
   await gsc(mobile).getByText('Refresh from Google').click();
   await expect(gsc(mobile).getByText(/No daily rows/)).toBeVisible();
   await gsc(mobile).getByText('Import a daily chart CSV').click();
@@ -418,6 +421,15 @@ try {
   await gsc(mobile).getByRole('checkbox').check();
   await gsc(mobile).getByText('Save CSV report').click();
   await expect(gsc(mobile).getByText(/Discover · CSV upload/)).toBeVisible();
+  await mobile.reload();
+  await chooseTeam(mobile, workspace);
+  await traffic(mobile);
+  await expect(gsc(mobile).getByLabel('End date (Pacific)')).toHaveValue('2026-11-24');
+  await expect(gsc(mobile).getByLabel('Period')).toHaveValue('28');
+  await gsc(mobile).getByLabel('Search type').selectOption('discover');
+  await expect(gsc(mobile).getByLabel('End date (Pacific)')).toHaveValue('2026-08-31');
+  await expect(gsc(mobile).getByLabel('Period')).toHaveValue('7');
+  console.log('PASS Saved dates and periods restored after reload and search type change');
   await gsc(mobile).getByText('Manage Search Console data').click();
   mobile.once('dialog', d => d.accept());
   await gsc(mobile).getByText('Disconnect and clear reports').click();

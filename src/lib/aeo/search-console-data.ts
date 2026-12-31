@@ -12,6 +12,7 @@ export type SearchReport = {
   start: string;
   end: string;
   previousStart: string;
+  periodDays?: 7 | 28;
   days: Metric[];
   pages: Metric[] | null;
   previousPages: Metric[] | null;
@@ -34,6 +35,7 @@ export function windowFor(input: z.infer<typeof period>) {
   const clip = (date: string) => (date < earliest ? earliest : date);
   return {
     surface: input.surface,
+    periodDays: input.days,
     end: input.end,
     start: clip(shift(input.end, 1 - input.days)),
     previousStart: clip(shift(input.end, 1 - 2 * input.days)),

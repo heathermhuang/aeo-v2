@@ -200,16 +200,24 @@ export default function SearchConsole({
   );
   const [end, setEnd] = useState(() => shift(today, -3));
   const path = 'sites/' + siteId + '/search-console';
+  function selectReport(type: Surface, reports: SearchReport[]) {
+    setSurface(type);
+    const report = reports.find(r => r.surface === type);
+    if (!report) return;
+    // Older snapshots only recorded boundaries. A clipped first week can be ambiguous.
+    setDays(report.periodDays ?? (shift(report.end, -6) === report.start ? 7 : 28));
+    setEnd(report.end);
+  }
   useEffect(() => {
     let active = true;
     api(path)
       .then(data => {
         if (active) {
           setState(data);
-          setSurface(
-            data.reports.find(r => r.surface === 'web')?.surface ||
-              data.reports[0]?.surface ||
-              'web',
+          const reports: SearchReport[] = data.reports;
+          selectReport(
+            reports.some(r => r.surface === 'web') ? 'web' : (reports[0]?.surface ?? 'web'),
+            reports,
           );
         }
       })
@@ -290,7 +298,7 @@ export default function SearchConsole({
                 value={surface}
                 disabled={busy}
                 onChange={e => {
-                  setSurface(e.target.value as Surface);
+                  selectReport(e.target.value as Surface, state.reports);
                   setMessage('');
                   setError('');
                 }}
