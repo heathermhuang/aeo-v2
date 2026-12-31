@@ -100,8 +100,8 @@ export default function AeoApp({ anonymous = false }: { anonymous?: boolean }) {
       }
       setError('This link is invalid. Request a new email link.');
     }
-    loadSession().catch(() => setSession(null));
-  }, []);
+    if (!anonymous) loadSession().catch(() => setSession(null));
+  }, [anonymous]);
   useEffect(() => {
     generation.current++;
     setSites([]);
