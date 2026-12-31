@@ -1797,3 +1797,77 @@
   color: var(--search-green);
   font-weight: 600;
 }
+
+.gsc {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.gsc > * {
+  min-width: 0;
+}
+.gsc .metrics {
+  margin: 0;
+}
+.gsc .metric strong {
+  font-size: clamp(16px, 2vw, 26px);
+}
+.gscForm {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: end;
+}
+.gscForm label {
+  flex: 1 1 144px;
+  min-width: 0;
+}
+.gsc input,
+.gsc select {
+  max-width: 100%;
+  min-width: 0;
+}
+.gsc summary {
+  cursor: pointer;
+  color: var(--accent);
+  line-height: 44px;
+}
+.gsc form {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+}
+.gsc .gscConfirm {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+.gsc .gscConfirm input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.gsc button {
+  min-height: 44px;
+  white-space: normal;
+}
+.gsc p + button {
+  margin-top: 12px;
+}
+.gsc .tableWrap td {
+  min-width: 0;
+}
+.gsc .tableWrap td:first-child {
+  min-width: 102px;
+}
+.gscTrend {
+  display: flex;
+  align-items: flex-end;
+  height: 76px;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  margin: 8px 0;
+}
+.gscTrend span {
+  flex: 1;
+  border-radius: 2px 2px 0 0;
+}

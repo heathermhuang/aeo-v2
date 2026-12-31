@@ -17,7 +17,8 @@ const inter = localFont({
 });
 
 export default async function ({ children }) {
-  const stored = (await cookies()).get(localeCookie)?.value;
+  const jar = await cookies();
+  const stored = jar.get(localeCookie)?.value;
   const initialLocale = isLiekanLocale(stored)
     ? stored
     : defaultLiekanLocale(process.env.DEFAULT_LOCALE);
@@ -37,11 +38,13 @@ export default async function ({ children }) {
         <meta name="msapplication-TileColor" content="#da532c" />
         <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
         <meta name="theme-color" content="#2f2f2f" media="(prefers-color-scheme: dark)" />
-        <meta name="robots" content="noindex,nofollow" />
       </head>
       <body>
         <Suspense>
-          <Providers initialLocale={initialLocale} storedLocale={isLiekanLocale(stored)}>
+          <Providers
+            initialLocale={initialLocale}
+            storedLocale={isLiekanLocale(stored) || !jar.has('aeo_v2_session')}
+          >
             {children}
           </Providers>
         </Suspense>
@@ -56,6 +59,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
   return {
     metadataBase: getBaseUrl(headerStore),
+    robots: { index: false, follow: false },
     title: {
       template: `%s | ${name}`,
       default: name,

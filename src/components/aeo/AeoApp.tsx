@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import styles from './AeoApp.module.css';
+import SearchConsole from './SearchConsole';
 import AgentSearchChecks from './AgentSearchChecks';
 import PublicStart, { PENDING_SITE, type StartDraft } from './PublicStart';
 type View = 'overview' | 'answers' | 'crawl' | 'traffic' | 'connect' | 'members';
@@ -42,8 +43,8 @@ async function api(path: string, options: RequestInit = {}) {
 }
 const stamp = (value: string) => (value ? new Date(value).toLocaleString() : 'Not received yet');
 const value = (n: number | null) => (n === null ? '—' : n.toLocaleString());
-export default function AeoApp() {
-  const [session, setSession] = useState<any>(undefined),
+export default function AeoApp({ anonymous = false }: { anonymous?: boolean }) {
+  const [session, setSession] = useState<any>(anonymous ? null : undefined),
     [authMode, setAuthMode] = useState<'login' | 'signup' | 'recover'>('signup');
   const [workspaceId, setWorkspaceId] = useState(''),
     [sites, setSites] = useState<any[]>([]),
@@ -65,10 +66,14 @@ export default function AeoApp() {
   const [startingDomain, setStartingDomain] = useState('');
   const [publicDraft, setPublicDraft] = useState<StartDraft>();
   const generation = useRef(0);
+  const googleReturn = useRef<{ team: string; site: string } | null>(null);
   async function loadSession() {
     const data = await api('session');
     setSession(data);
-    setWorkspaceId(data.workspaces[0]?.id || '');
+    const target = googleReturn.current;
+    setWorkspaceId(
+      data.workspaces.find(w => w.id === target?.team)?.id || data.workspaces[0]?.id || '',
+    );
   }
   useEffect(() => {
     try {
@@ -80,6 +85,10 @@ export default function AeoApp() {
       /* Storage is optional. */
     }
     const fragment = new URLSearchParams(window.location.hash.slice(1));
+    if (fragment.has('gsc') && fragment.has('team')) {
+      googleReturn.current = { team: fragment.get('team')!, site: fragment.get('gsc')! };
+      window.history.replaceState(null, '', window.location.pathname);
+    }
     const token = fragment.get('account'),
       purpose = fragment.get('purpose');
     if (token) {
@@ -111,7 +120,12 @@ export default function AeoApp() {
       .then(data => {
         if (active) {
           setSites(data.sites);
-          setSiteId(data.sites[0]?.id || '');
+          const target = googleReturn.current;
+          googleReturn.current = null;
+          if (target?.team === workspaceId && data.sites.some(s => s.id === target.site)) {
+            setSiteId(target.site);
+            setView('traffic');
+          } else setSiteId(data.sites[0]?.id || '');
           if (startingDomain && !data.sites.some(s => s.domain === startingDomain)) setAdding(true);
         }
       })
@@ -1144,6 +1158,15 @@ export default function AeoApp() {
                   note={report.settings.goalEvent || 'No conversion event selected'}
                 />
               </div>
+              {selected?.workspaceId === workspaceId && (
+                <SearchConsole
+                  key={workspaceId + '/' + siteId}
+                  siteId={siteId}
+                  host={selected.domain}
+                  readOnly={readOnly}
+                  api={api}
+                />
+              )}
               <div className={styles.sectionHeading}>
                 <h2>Recorded AI sources</h2>
                 <span>{report.window}</span>
@@ -1214,10 +1237,13 @@ export default function AeoApp() {
               <section className={styles.pageIntro}>
                 <h2>Connect one source. Verify it arrived.</h2>
                 <p>
-                  Tracking brings browser visits. Server logs bring crawler activity. You can start
-                  with either.
+                  Tracking records visits. Server logs show crawler activity. Google Search Console
+                  reports clicks and impressions from AI features.
                 </p>
               </section>
+              <button className={styles.textButton} onClick={() => setView('traffic')}>
+                Open Google Search Console in Traffic <ArrowRight size={16} />
+              </button>
               <section className={styles.setup}>
                 <div className={styles.sectionHeading}>
                   <h2>1. Install website tracking</h2>

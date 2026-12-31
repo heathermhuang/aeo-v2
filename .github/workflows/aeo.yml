@@ -59,7 +59,7 @@ jobs:
       - run: pnpm exec tsc --noEmit
       - run: pnpm test:aeo
       - run: python3 -m unittest discover -s tests/aeo -p test_origin_crawl.py
-      - run: pnpm exec vitest run src/lib/aeo/public-check.test.ts src/lib/aeo/agent-search.test.ts src/lib/liekan/crawler-control/public-probe-network.test.ts
+      - run: pnpm exec vitest run src/lib/aeo/public-check.test.ts src/lib/aeo/agent-search.test.ts src/lib/aeo/search-console.test.ts src/lib/liekan/crawler-control/public-probe-network.test.ts
       - run: node --test tests/aeo/edge.test.mjs tests/aeo/agent-readiness.test.mjs
       - run: pnpm exec tsx tests/aeo/identity.ts
       - run: pnpm exec tsx tests/aeo/legacy.ts
@@ -79,7 +79,7 @@ jobs:
           node --input-type=module -e 'for(let i=0;i<30;i++){try{if((await fetch(process.env.AEO_PUBLIC_URL+"/api/aeo/health")).ok)process.exit(0);}catch{}await new Promise(r=>setTimeout(r,1000));}process.exit(1);'
           pnpm exec tsx tests/aeo/acceptance.ts
           pnpm exec tsx tests/aeo/agent-access.ts
-      - name: Exercise Agent search on desktop and phone
+      - name: Exercise Agent search and Google Search Console on desktop and phone
         run: |
           pnpm exec playwright install --with-deps --only-shell chromium
           pnpm exec tsx tests/aeo/agent-search-browser.ts

@@ -1,3 +1,4 @@
+import { reportsFor } from './search-console';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { db, transaction } from './db';
@@ -239,6 +240,7 @@ export async function summary(userId: string, siteId: string) {
     });
   return {
     website,
+    searchConsole: await reportsFor(website, db),
     traffic: {
       ...traffic,
       pageviews: qualified ? traffic.pageviews : null,

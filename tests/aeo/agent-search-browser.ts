@@ -32,6 +32,8 @@ const app = spawn(process.execPath, ['--require', fixture, '.next/standalone/ser
     AEO_SIGNUP_ENABLED: 'true',
     AEO_AGENT_SEARCH_ENABLED: 'true',
     AEO_BROWSER_FIXTURE_FILE: state,
+    AEO_GSC_CLIENT_ID: 'fixture-google',
+    AEO_GSC_CLIENT_SECRET: 'fixture-only',
   },
   stdio: ['ignore', serverLog.fd, serverLog.fd],
 });
@@ -333,6 +335,80 @@ try {
     { headers },
   );
   assert.equal(paused.status(), 403);
+  const traffic = async (p: Page) =>
+    p.getByRole('button', { name: /^Traffic( & conversions)?$/ }).click();
+  const gsc = (p: Page) => p.getByRole('region', { name: 'Google Search Console' });
+  await traffic(page);
+  const connect = page.waitForRequest(req =>
+    req.url().startsWith('https://accounts.google.com/o/oauth2/'),
+  );
+  await page.route('https://accounts.google.com/**', route =>
+    route.fulfill({ contentType: 'text/html', body: 'Google consent fixture' }),
+  );
+  await gsc(page).getByRole('button', { name: 'Connect Google' }).click();
+  const auth = new URL((await connect).url());
+  const oauthState = auth.searchParams.get('state')!;
+  assert.equal(auth.searchParams.get('redirect_uri'), origin + '/api/aeo/search-console/callback');
+  const finish = origin + '/api/aeo/search-console/finish';
+  const grant = { state: oauthState, code: 'only-browser-test' };
+  assert.equal(
+    (
+      await desktop.request.post(finish, { headers, data: { ...grant, state: 'x'.repeat(43) } })
+    ).status(),
+    409,
+  );
+  await page.goto(auth.searchParams.get('redirect_uri') + '?' + new URLSearchParams(grant));
+  await expect(gsc(page).getByText('Refresh from Google')).toBeVisible();
+  assert.equal((await desktop.request.post(finish, { headers, data: grant })).status(), 409);
+  await gsc(page).getByText('Refresh from Google').click();
+  await expect(
+    gsc(page).getByText('/docs/guide (parameters hidden)', { exact: true }),
+  ).toBeVisible();
+  await expect(gsc(page).getByText('5.00%', { exact: true }).first()).toBeVisible();
+  const evidence = await desktop.request.get(origin + '/api/aeo/sites/' + site + '/export');
+  const saved = await evidence.json();
+  assert.equal(saved.searchConsole[0].days.length, 56);
+  assert.doesNotMatch(JSON.stringify(saved), /private-test-value|private=hidden|fixture-access/);
+  const connection = await db.query(
+    'SELECT credential FROM aeo_gsc_connection WHERE website_id=$1',
+    [site],
+  );
+  assert.doesNotMatch(connection.rows[0].credential, /private-test-value/);
+  await page.screenshot({ path: join(output, 'google-desktop.png'), fullPage: true });
+  await traffic(mobile);
+  await expect(
+    gsc(mobile).getByText('/docs/guide (parameters hidden)', { exact: true }),
+  ).toBeVisible();
+  assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await mobile.screenshot({ path: join(output, 'google-phone.png'), fullPage: true });
+  await gsc(mobile).getByLabel('Search type').selectOption('discover');
+  await gsc(mobile).getByText('Refresh from Google').click();
+  await expect(gsc(mobile).getByText(/No daily rows/)).toBeVisible();
+  await gsc(mobile).getByText('Import a daily chart CSV').click();
+  await gsc(mobile).getByLabel('End date (Pacific)').fill('2026-08-31');
+  await gsc(mobile)
+    .getByLabel('Daily CSV')
+    .setInputFiles({
+      name: 'Chart.csv',
+      mimeType: 'text/csv',
+      buffer: Buffer.from('Date,Clicks,Impressions,CTR\n2026-08-29,0,11,0%'),
+    });
+  await gsc(mobile).getByRole('checkbox').check();
+  await gsc(mobile).getByText('Save CSV report').click();
+  await expect(gsc(mobile).getByText(/Discover · CSV upload/)).toBeVisible();
+  await gsc(mobile).getByText('Manage Search Console data').click();
+  mobile.once('dialog', d => d.accept());
+  await gsc(mobile).getByText('Disconnect and clear reports').click();
+  await expect(gsc(mobile).getByText(/Cleared the connection/)).toBeVisible();
+  assert.deepEqual(
+    (
+      await (
+        await desktop.request.get(origin + '/api/aeo/sites/' + site + '/search-console')
+      ).json()
+    ).reports,
+    [],
+  );
+  console.log('PASS Synthetic Google consent, refresh, export, replay, phone CSV and disconnect');
   const log = await readFile(join(output, 'server.log'), 'utf8');
   assert.equal(log.includes(query) || log.includes('The fixture API accepts JSON only.'), false);
   console.log('PASS Live pause leaves saved evidence private and readable');

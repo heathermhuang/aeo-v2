@@ -1,3 +1,4 @@
+import { searchConsole, finishGoogle } from '@/lib/aeo/search-console';
 import { z } from 'zod';
 import { checkPublicWebsite, publicCheckUrl } from '@/lib/aeo/public-check';
 import { legacyReports, legacyReport } from '@/lib/aeo/legacy';
@@ -67,6 +68,34 @@ async function handle(request: Request, { params }: { params: Promise<{ path: st
       const token = await completeIdentity(await body(request));
       return json({ ok: true }, 200, { 'Set-Cookie': cookie(token) });
     }
+    if (path.join('/') === 'search-console/callback' && method === 'GET') {
+      // No application scripts, tracking or codes in the return URL. Exchange only on a same-origin POST.
+      return new Response(
+        `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Connect Google Search Console</title><p role="status">Finishing your Search Console connection…</p><a href="/">Return to AEO</a>
+      <script>
+        const params=new URLSearchParams(location.search);
+        history.replaceState(null,'',location.pathname);
+        async function finish(){
+          if(!params.get('code')) throw Error('Connection canceled. Your saved data is unchanged.');
+          const r=await fetch('/api/aeo/search-console/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:params.get('state'),code:params.get('code')})});
+          const result=await r.json();
+          if(!r.ok)throw Error(result.error||'Connection failed. Please try again.');
+          location.replace('/#gsc='+result.siteId+'&team='+result.workspaceId);
+        }
+        finish().catch(e=>document.querySelector('p').textContent=e.message);
+      </script></html>`,
+        {
+          headers: {
+            ...headers,
+            'Content-Type': 'text/html; charset=utf-8',
+            'Referrer-Policy': 'no-referrer',
+            'Content-Security-Policy':
+              "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+          },
+        },
+      );
+    }
     const user = await principal(request);
     if (path.join('/') === 'session' && method === 'GET') return json(await account(user));
     if (path.join('/') === 'legacy/reports' && method === 'GET')
@@ -89,6 +118,8 @@ async function handle(request: Request, { params }: { params: Promise<{ path: st
       return json({ ok: true }, 200, { 'Set-Cookie': cookie('', true) });
     }
     if (method !== 'GET') await rateLimit('mutation:' + user.id, 100, 60);
+    if (path.join('/') === 'search-console/finish' && method === 'POST')
+      return json(await finishGoogle(request, await body(request)));
     if (path[0] === 'workspaces' && path.length >= 2) {
       const id = uuid.parse(path[1]);
       if (path.length === 3 && path[2] === 'sites' && method === 'GET')
@@ -120,6 +151,10 @@ async function handle(request: Request, { params }: { params: Promise<{ path: st
     if (path[0] === 'sites' && path.length === 3) {
       const id = uuid.parse(path[1]),
         action = path[2];
+      if (action === 'search-console' && (method === 'GET' || method === 'POST'))
+        return json(
+          await searchConsole(request, id, method === 'POST' ? await body(request) : undefined),
+        );
       if (action === 'run-answer' && method === 'POST')
         return json(await runAnswer(user.id, id, await body(request)));
       if (action === 'answer-jobs' && method === 'GET')

@@ -94,6 +94,16 @@ async function main() {
   const a = await signup('alpha'),
     b = await signup('beta'),
     reader = await signup('reader');
+  const publicHome = await (await fetch(origin + '/')).text();
+  check(
+    /<h1[^>]*>Make your website/.test(publicHome),
+    'public homepage has readable content before JavaScript',
+  );
+  const signedHome = await (await fetch(origin + '/', { headers: { cookie: a.cookie } })).text();
+  check(
+    /name="robots" content="noindex/.test(signedHome),
+    'signed-in shell stays excluded from search',
+  );
   await request(null, 'session', 'GET', undefined, 401);
   await request(
     null,
@@ -170,7 +180,7 @@ async function main() {
     headers: { cookie: a.cookie },
   });
   check(foreign.status === 404, 'legacy private reads are not exposed by the hosted AEO app');
-  for (const suffix of ['summary', 'export', 'connection', 'answer-jobs'])
+  for (const suffix of ['summary', 'export', 'connection', 'answer-jobs', 'search-console'])
     await request(b, `sites/${a.site}/${suffix}`, 'GET', undefined, 404);
   await request(b, `workspaces/${a.workspace}/sites`, 'GET', undefined, 404);
   await request(b, `workspaces/${a.workspace}/members`, 'GET', undefined, 404);
@@ -204,6 +214,26 @@ async function main() {
     201,
   );
   await request(reader, `sites/${a.site}/summary`);
+  const gscPath = `sites/${a.site}/search-console`;
+  const upload = {
+    action: 'import',
+    surface: 'web',
+    host: 'alpha-aeo.com',
+    days: 7,
+    end: '2026-08-31',
+    confirmed: true,
+    csv: 'Date,Clicks,Impressions\n2026-08-28,0,17',
+  };
+  await request(b, gscPath, 'POST', upload, 404);
+  await request(reader, gscPath, 'POST', upload, 403);
+  await request(a, gscPath, 'POST', upload, 403, { origin: 'https://external.example' });
+  await request(a, gscPath, 'POST', upload);
+  check(
+    (await request(reader, gscPath)).body.reports[0].days[0].clicks === 0,
+    'team reads an explicit zero in Google data',
+  );
+  await request(reader, gscPath, 'POST', { action: 'disconnect' }, 403);
+  await request(a, gscPath, 'POST', { action: 'disconnect' });
   await request(reader, `sites/${a.site}/goal`, 'PUT', { goalEvent: 'signup_completed' }, 403);
   await request(reader, `sites/${a.site}/catalog`, 'POST', { format: 'json', content: '[]' }, 403);
   await request(
