@@ -27,6 +27,7 @@ it('keeps uploaded zeroes and gaps distinct and rejects ambiguous data', () => {
     csv.replace('CTR', 'Position'),
   ])
     expect(() => parseChart(invalid, host, range)).toThrow();
+  expect(windowFor({ surface: 'discover', end: '2026-05-20', days: 7 }).periodDays).toBe(7);
   expect(windowFor({ surface: 'discover', end: '2026-05-20', days: 28 }).previousStart).toBe(
     '2026-05-18',
   );
