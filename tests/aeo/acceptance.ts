@@ -230,6 +230,15 @@ async function main() {
   };
   await request(b, gscPath, 'POST', upload, 404);
   await request(reader, gscPath, 'POST', upload, 403);
+  await request(reader, gscPath, 'POST', { action: 'schedule', enabled: true }, 403);
+  await request(b, gscPath, 'POST', { action: 'schedule', enabled: true }, 404);
+  await request(
+    reader,
+    searchPath + '/apply',
+    'POST',
+    { consent: true, hostname: 'alpha-aeo.com' },
+    403,
+  );
   await request(a, gscPath, 'POST', upload, 403, { origin: 'https://external.example' });
   await request(a, gscPath, 'POST', upload);
   check(

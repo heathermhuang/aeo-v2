@@ -1,3 +1,6 @@
+import { runDaily } from '../../src/lib/aeo/gsc-daily';
+import * as google from '../../src/lib/aeo/search-console-google';
+import { shift, windowFor } from '../../src/lib/aeo/search-console-data';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -84,7 +87,7 @@ try {
     await pausedScripts;
     await route.continue();
   });
-  await first.goto(origin, { waitUntil: 'commit' });
+  await first.goto(origin + '/#pilot', { waitUntil: 'commit' });
   const signin = first.getByRole('button', { name: 'Sign in', exact: true });
   try {
     await expect(first.getByRole('heading', { name: /Make your website/ })).toBeVisible();
@@ -93,6 +96,7 @@ try {
   } finally {
     resume!();
   }
+  await expect(first.getByText('Create a pilot workspace')).toBeVisible();
   await signin.click();
   await expect(first.getByRole('heading', { name: 'Welcome back.' })).toBeVisible();
   await first.close();
@@ -139,15 +143,21 @@ try {
   };
   site = await create(workspace, host);
   otherSite = await create(secondTeam, 'other.agent-search-fixture.example.com');
-  await db.query(
-    'INSERT INTO aeo_agent_search_enrollment(workspace_id,website_id,hostname,enabled) VALUES($1,$2,$3,true)',
-    [workspace, site, host],
-  );
   const page = await desktop.newPage();
   await page.goto(origin);
   await chooseTeam(page, workspace);
   await crawl(page);
+  const application = page.getByRole('region', { name: 'Agent search pilot' });
+  await application.getByRole('checkbox').check();
+  await application.getByRole('button', { name: 'Start domain verification' }).click();
   const panel = checkPanel(page);
+  await expect(panel.getByText('Pilot application · DNS required')).toBeVisible();
+  assert.equal(
+    (await db.query('SELECT 1 FROM aeo_agent_search_enrollment WHERE website_id=$1', [site]))
+      .rowCount,
+    0,
+  );
+  console.log('PASS Owner opt-in waits for domain verification');
   await panel.getByRole('button', { name: 'Create DNS challenge' }).click();
   await expect(panel.getByText('_liekan-verify.' + host)).toBeVisible();
   const txt = await panel.locator('dd code').last().textContent();
@@ -434,6 +444,101 @@ try {
   await expect(gsc(mobile).getByLabel('End date (Pacific)')).toHaveValue('2026-08-31');
   await expect(gsc(mobile).getByLabel('Period')).toHaveValue('7');
   console.log('PASS Saved dates and periods restored after reload and search type change');
+  await gsc(mobile).getByText('Enable daily sync').click();
+  await expect(gsc(mobile).getByText('Pause daily sync')).toBeVisible();
+  const sessionId = (
+    await db.query('SELECT session_id FROM aeo_gsc_schedule WHERE website_id=$1', [site])
+  ).rows[0].session_id;
+  process.env.APP_SECRET = 'isolated-browser-fixture-only';
+  const provider: typeof google = {
+    ...google,
+    token: async params => {
+      assert.ok('refresh_token' in params && params.refresh_token === 'private-test-value');
+      return { access_token: 'fixture-access' };
+    },
+    scheduledReport: async (access, property, hostname, surface) => {
+      assert.equal(hostname, host);
+      assert.equal(access, 'fixture-access');
+      const range = windowFor({ end: '2026-12-20', days: 28, surface });
+      const days = Array.from({ length: 56 }, (_, i) => ({
+        key: shift(range.previousStart, i),
+        clicks: i < 28 ? 5 : 0,
+        impressions: i < 28 ? 30 : 15,
+      }));
+      const pages = [{ key: '/docs', impressions: 150, clicks: 0 }];
+      return {
+        daily: {
+          ...range,
+          source: 'Google API',
+          property,
+          fetchedAt: new Date().toISOString(),
+          days,
+          pages,
+          previousPages: pages,
+        },
+        history: days,
+      };
+    },
+    inspectHome: async () => ({
+      checkedAt: new Date().toISOString(),
+      verdict: 'PASS',
+      coverageState: 'Indexed by Google',
+    }),
+  };
+  const results = await Promise.all([runDaily(sessionId, provider), runDaily(sessionId, provider)]);
+  assert.deepEqual(results.sort(), ['complete', 'skipped']);
+  await mobile.reload();
+  await chooseTeam(mobile, workspace);
+  await traffic(mobile);
+  await expect(gsc(mobile).getByText('Indexed by Google', { exact: false })).toBeVisible();
+  await expect(gsc(mobile).getByText(/Impressions fell from 840 to 420/)).toBeVisible();
+  await expect(gsc(mobile).getByText('Review click-through on /docs')).toBeVisible();
+  await gsc(mobile)
+    .getByText(/Google history/)
+    .click();
+  await expect(gsc(mobile).getByText('2026-12', { exact: true })).toBeVisible();
+  assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await mobile.screenshot({ path: join(output, 'daily-phone.png'), fullPage: true });
+  await gsc(mobile).getByRole('button', { name: 'Manual report' }).click();
+  await expect(gsc(mobile).getByLabel('End date (Pacific)')).toHaveValue('2026-11-24');
+  const history = (
+    await (await desktop.request.get(origin + '/api/aeo/sites/' + site + '/export')).json()
+  ).searchConsoleHistory;
+  assert.equal(history.length, 3);
+  const web = history.find(r => r.surface === 'web');
+  assert.equal(web.history.length, new Set(web.history.map(d => d.key)).size);
+  assert.equal(web.history.length, 82);
+  await gsc(mobile).getByText('Pause daily sync').click();
+  await expect(gsc(mobile).getByText('Enable daily sync')).toBeVisible();
+  assert.equal(await runDaily(sessionId, provider), 'skipped');
+  await gsc(mobile).getByText('Enable daily sync').click();
+  await expect(gsc(mobile).getByText('Pause daily sync')).toBeVisible();
+  const nextId = (
+    await db.query('SELECT session_id FROM aeo_gsc_schedule WHERE website_id=$1', [site])
+  ).rows[0].session_id;
+  const denied = await runDaily(nextId, {
+    ...provider,
+    token: async () => {
+      await db.query("UPDATE team_user SET role='team-view-only' WHERE team_id=$1 AND user_id=$2", [
+        workspace,
+        user,
+      ]);
+      return { access_token: 'revoked' };
+    },
+  });
+  assert.equal(denied, 'unavailable');
+  assert.equal(
+    (await db.query('SELECT successful_at FROM aeo_gsc_schedule WHERE session_id=$1', [nextId]))
+      .rows[0].successful_at,
+    null,
+  );
+  await db.query("UPDATE team_user SET role='team-owner' WHERE team_id=$1 AND user_id=$2", [
+    workspace,
+    user,
+  ]);
+  console.log(
+    'PASS Daily session, concurrent run, monthly trends, recommendations, pause and role removal',
+  );
   await gsc(mobile).getByText('Manage Search Console data').click();
   mobile.once('dialog', d => d.accept());
   await gsc(mobile).getByText('Disconnect and clear reports').click();
@@ -445,6 +550,14 @@ try {
       ).json()
     ).reports,
     [],
+  );
+  assert.equal(
+    (await db.query('SELECT 1 FROM aeo_gsc_archive WHERE website_id=$1', [site])).rowCount,
+    0,
+  );
+  assert.equal(
+    (await db.query('SELECT 1 FROM aeo_gsc_schedule WHERE website_id=$1', [site])).rowCount,
+    0,
   );
   console.log('PASS Synthetic Google consent, refresh, export, replay, phone CSV and disconnect');
   const log = await readFile(join(output, 'server.log'), 'utf8');

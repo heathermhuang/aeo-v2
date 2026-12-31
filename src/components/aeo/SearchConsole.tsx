@@ -2,6 +2,8 @@
 import { useEffect, useState } from 'react';
 import type { Metric, SearchReport, Surface } from '@/lib/aeo/search-console-data';
 import s from './AeoApp.module.css';
+import type { Archive, Schedule } from '@/lib/aeo/gsc-insights';
+import { DailyControls, History, Guidance } from './SearchHistory';
 
 const labels = { web: 'Web · text', webMultimodal: 'Web · multimodal', discover: 'Discover' };
 type State = {
@@ -9,6 +11,8 @@ type State = {
   property: string | null;
   mine: boolean;
   reports: SearchReport[];
+  archive: Archive[];
+  schedule?: Schedule;
 };
 function shift(date: string, n: number) {
   return new Date(Date.parse(date + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
@@ -193,6 +197,7 @@ export default function SearchConsole({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [message, setMessage] = useState('');
+  const [manual, setManual] = useState(false);
   const [surface, setSurface] = useState<Surface>('web'),
     [days, setDays] = useState(28);
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles' }).format(
@@ -200,9 +205,13 @@ export default function SearchConsole({
   );
   const [end, setEnd] = useState(() => shift(today, -3));
   const path = 'sites/' + siteId + '/search-console';
-  function selectReport(type: Surface, reports: SearchReport[]) {
+  function selectReport(type: Surface, data: State, manualOnly = false) {
     setSurface(type);
-    const report = reports.find(r => r.surface === type);
+    const selected = data.reports.find(r => r.surface === type);
+    const daily = data.archive.find(r => r.surface === type)?.daily;
+    const showManual = !!selected && (manualOnly || !daily);
+    setManual(showManual);
+    const report = showManual ? selected : daily;
     if (!report) return;
     // Older snapshots only recorded boundaries. A clipped first week can be ambiguous.
     setDays(report.periodDays ?? (shift(report.end, -6) === report.start ? 7 : 28));
@@ -217,7 +226,7 @@ export default function SearchConsole({
           const reports: SearchReport[] = data.reports;
           selectReport(
             reports.some(r => r.surface === 'web') ? 'web' : (reports[0]?.surface ?? 'web'),
-            reports,
+            data,
           );
         }
       })
@@ -228,8 +237,11 @@ export default function SearchConsole({
       active = false;
     };
   }, [path, api]);
-  const saved = state?.reports.find(r => r.surface === surface);
-  async function act(action: string, file?: File) {
+  const selected = state?.reports.find(r => r.surface === surface);
+  const record = state?.archive.find(r => r.surface === surface);
+  const saved = manual ? selected : (record?.daily ?? selected);
+  const index = state?.archive.find(r => r.surface === 'web')?.inspection;
+  async function act(action: string, file?: File, enabled?: boolean) {
     setBusy(true);
     setError('');
     setMessage('');
@@ -239,6 +251,7 @@ export default function SearchConsole({
         method: 'POST',
         body: JSON.stringify({
           action,
+          enabled,
           ...(['sync', 'import'].includes(action) ? { surface, end, days } : {}),
           ...(file ? { host, csv: await file.text(), confirmed: true } : {}),
         }),
@@ -247,7 +260,17 @@ export default function SearchConsole({
         window.location.assign(data.url);
         return;
       }
-      setState(await api(path));
+      const next = await api(path);
+      setState(next);
+      if (action === 'schedule') {
+        setMessage(
+          enabled
+            ? 'Daily sync enabled. The next scheduled run will collect your reports.'
+            : 'Daily sync paused. Saved history is still available.',
+        );
+        return;
+      }
+      setManual(action !== 'disconnect');
       setMessage(
         action === 'disconnect'
           ? 'Cleared the connection and saved reports.'
@@ -295,6 +318,14 @@ export default function SearchConsole({
           {!readOnly && !state.configured && (
             <p>Google sign-in is unavailable. Import a Search Console chart below.</p>
           )}
+          <DailyControls
+            schedule={state.schedule}
+            inspection={index}
+            busy={busy}
+            canEnable={!readOnly && state.mine && state.configured}
+            canPause={!readOnly}
+            onChange={enabled => act('schedule', undefined, enabled)}
+          />
           <div className={s.gscForm}>
             <label>
               Search type
@@ -302,7 +333,7 @@ export default function SearchConsole({
                 value={surface}
                 disabled={busy}
                 onChange={e => {
-                  selectReport(e.target.value as Surface, state.reports);
+                  selectReport(e.target.value as Surface, state);
                   setMessage('');
                   setError('');
                 }}
@@ -310,7 +341,10 @@ export default function SearchConsole({
                 {Object.entries(labels).map(([id, label]) => (
                   <option key={id} value={id}>
                     {label}
-                    {state.reports.some(r => r.surface === id) ? ' · saved' : ''}
+                    {state.reports.some(r => r.surface === id) ||
+                    state.archive.some(r => r.surface === id && r.daily)
+                      ? ' · saved'
+                      : ''}
                   </option>
                 ))}
               </select>
@@ -349,12 +383,46 @@ export default function SearchConsole({
           </div>
           {!readOnly && (
             <small>
-              Each refresh or upload replaces this search type’s saved report. Google API results
+              Each refresh or upload replaces this search type’s manual report. Google API results
               use finalized data for https://{host}/ from May 18, 2026 onward.
             </small>
           )}
           {message && <p role="status">{message}</p>}
-          {saved ? <Results report={saved} /> : <p>No report saved for {labels[surface]}.</p>}
+          {record?.daily && selected && (
+            <div className={s.gscForm}>
+              <button
+                className={s.secondary}
+                aria-pressed={!manual}
+                disabled={busy}
+                onClick={() => {
+                  setMessage('');
+                  selectReport(surface, state);
+                }}
+              >
+                Daily report
+              </button>
+              <button
+                className={s.secondary}
+                aria-pressed={manual}
+                disabled={busy}
+                onClick={() => {
+                  setMessage('');
+                  selectReport(surface, state, true);
+                }}
+              >
+                Manual report
+              </button>
+            </div>
+          )}
+          {saved ? (
+            <>
+              <Results report={saved} />
+              <Guidance report={saved} />
+            </>
+          ) : (
+            <p>No report saved for {labels[surface]}.</p>
+          )}
+          <History record={record} />
           {!readOnly && (
             <details>
               <summary>Import a daily chart CSV</summary>
@@ -393,7 +461,8 @@ export default function SearchConsole({
               <summary>Manage Search Console data</summary>
               <p>
                 Disconnecting removes this site’s stored Google credential and all saved Search
-                Console reports for everyone on this team. You can also revoke Google access in{' '}
+                Console reports and history for everyone on this team. Reconnecting pauses daily
+                sync. You can also revoke Google access in{' '}
                 <a href="https://myaccount.google.com/connections" target="_blank" rel="noreferrer">
                   your Google account
                 </a>

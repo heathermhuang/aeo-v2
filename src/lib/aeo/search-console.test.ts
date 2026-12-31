@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { parseChart, rowsOf, windowFor } from './search-console-data';
+import { advise, months } from './gsc-insights';
+import { shift, parseChart, rowsOf, windowFor } from './search-console-data';
 import {
+  inspectHome,
+  scheduledReport,
   authorizeURL,
   collect,
   propertyFor,
@@ -87,3 +90,63 @@ it.each(['web', 'discover', 'webMultimodal'] as const)(
     );
   },
 );
+
+it('backfills daily history up to the last reported date and excludes future gaps', async () => {
+  const calls: any[] = [];
+  vi.stubGlobal('fetch', async (url, opts) => {
+    const query = JSON.parse(opts.body);
+    calls.push(query);
+    if (query.inspectionUrl)
+      return Response.json({
+        inspectionResult: {
+          indexStatusResult: { verdict: 'PASS', coverageState: 'Indexed', extra: 'removed' },
+        },
+      });
+    return Response.json({
+      rows:
+        query.dimensions[0] === 'date'
+          ? Array.from({ length: 80 }, (_, i) => ({
+              keys: [shift(query.endDate, i - 81)],
+              clicks: 0,
+              impressions: 4,
+            }))
+          : [],
+    });
+  });
+  const result = await scheduledReport('fixture', 'sc-domain:aeo.io', host, 'web');
+  expect(result.history).toHaveLength(80);
+  expect(result.daily.days).toHaveLength(56);
+  expect(result.daily.end).toBe(shift(calls[0].endDate, -2));
+  expect(calls[1].endDate).toBe(result.daily.end);
+  const inspection = await inspectHome('fixture', 'sc-domain:aeo.io', host);
+  expect(inspection.verdict).toBe('PASS');
+  expect(inspection).not.toHaveProperty('extra');
+  expect(calls[3].inspectionUrl).toBe('https://aeo.io/');
+});
+it('compares only complete windows, separates low volume, and groups calendar totals', () => {
+  const days = Array.from({ length: 14 }, (_, i) => ({
+    key: shift(range.previousStart, i),
+    clicks: i < 7 ? 4 : 0,
+    impressions: i < 7 ? 40 : 20,
+  }));
+  const r = {
+    ...range,
+    days,
+    pages: [],
+    previousPages: [],
+    source: 'Google API' as const,
+    property: host,
+    fetchedAt: new Date().toISOString(),
+  };
+  expect(advise(r).map(a => a.title)).toEqual([
+    'Impressions fell from 280 to 140',
+    'Review click-through',
+  ]);
+  expect(advise({ ...r, days: days.slice(1) })[0].title).toContain('complete');
+  expect(advise({ ...r, days: days.map(d => ({ ...d, impressions: 3, clicks: 0 })) })).toHaveLength(
+    1,
+  );
+  expect(months(days)).toEqual([
+    { key: '2026-08', clicks: 28, impressions: 420, reported: 14, length: 31 },
+  ]);
+});

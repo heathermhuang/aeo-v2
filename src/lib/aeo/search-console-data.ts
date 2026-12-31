@@ -48,7 +48,10 @@ const row = z.object({
   impressions: count,
 });
 const response = z
-  .object({ rows: z.array(row).max(56).optional(), responseAggregationType: z.string().optional() })
+  .object({
+    rows: z.array(row).max(480).optional(),
+    responseAggregationType: z.string().optional(),
+  })
   .refine(d => d.rows !== undefined || d.responseAggregationType !== undefined);
 export function rowsOf(
   data: unknown,

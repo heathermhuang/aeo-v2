@@ -139,6 +139,7 @@ jobs:
           NODE
       - name: Check crawler range maintenance against the isolated database
         run: |
+          docker exec aeo-app node dist/aeo-gsc-daily.mjs --status
           docker exec aeo-app node dist/aeo-crawler-ranges.mjs --status > .local/crawler-range-status.json
           jq -e '.sources | length > 0' .local/crawler-range-status.json
       - run: bash tests/aeo/caddy-origin-smoke.sh

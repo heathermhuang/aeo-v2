@@ -132,6 +132,10 @@ try {
   process.env.AEO_AGENT_SEARCH_ENABLED = 'true';
   assert.equal((await check('foreign', unapproved).overview()).enrolled, false);
   await deny(check('foreign', unapproved).createProof(), 403);
+  await deny(check('reader').apply({ hostname: host, consent: true }), 403);
+  await deny(check('manager').apply({ hostname: host, consent: true }), 403);
+  await deny(check('owner').apply({ hostname: host, consent: false }), 400);
+  await deny(check('owner').apply({ hostname: 'other.example.com', consent: true }), 400);
   await enroll(id, workspace);
   delete process.env.AEO_AGENT_SEARCH_ENABLED;
   await deny(check('owner').createProof(), 403);
@@ -296,7 +300,9 @@ try {
   assert.equal(queryCount, 4);
   console.log('PASS Frozen baseline, paired review and resumable interrupted batches');
 
-  await enroll(unapproved, otherWorkspace);
+  await check('foreign', unapproved).apply({ hostname: host, consent: true });
+  await deny(check('foreign', unapproved).start(baselineInput()), 403);
+  await deny(check('foreign', unapproved).apply({ hostname: host, consent: true }), 409);
   const outsideProof = await check('foreign', unapproved).createProof();
   proofHash = digest(outsideProof.value);
   await check('foreign', unapproved).verifyProof();
@@ -310,6 +316,10 @@ try {
   );
   await db.query('UPDATE aeo_agent_search_budget SET reserved=299 WHERE scope=$1', [installScope]);
   const finalSlot = await check('foreign', unapproved).start(baselineInput());
+  await check('foreign', unapproved).withdraw();
+  await deny(check('foreign', unapproved).step({ runId: finalSlot.id, position: 0 }), 403);
+  await deny(check('foreign', unapproved).createProof(), 403);
+  assert.equal((await check('foreign', unapproved).overview()).canCollect, false);
   delete process.env.AEO_AGENT_SEARCH_ENABLED;
   await deny(check('foreign', unapproved).step({ runId: finalSlot.id, position: 0 }), 403);
   assert.equal((await check('reader').overview()).canCollect, false);

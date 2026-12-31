@@ -5,6 +5,7 @@ import { principal, tokenFrom, digest, rateLimit, site } from './auth';
 import { transaction } from './db';
 import { AeoError } from './contracts';
 import { period, windowFor, parseChart, type SearchReport } from './search-console-data';
+import { saveArchive } from './gsc-daily';
 import * as google from './search-console-google';
 
 const filter = 'workspace_id=$1 AND website_id=$2 AND hostname=$3';
@@ -26,6 +27,19 @@ type Context = Awaited<ReturnType<typeof scoped>>;
 const same = (a: Context, b: Context) => {
   if (JSON.stringify(a) !== JSON.stringify(b)) throw stale();
 };
+export async function archivesFor(
+  website: { id: string; workspaceId: string; domain: string },
+  tx: Pick<PoolClient, 'query'>,
+) {
+  return (
+    await tx.query(
+      'SELECT surface,daily,history,inspection FROM aeo_gsc_archive WHERE ' +
+        filter +
+        ' ORDER BY surface',
+      [website.workspaceId, website.id, website.domain],
+    )
+  ).rows;
+}
 export async function reportsFor(
   website: { id: string; workspaceId: string; domain: string },
   tx: Pick<PoolClient, 'query'>,
@@ -37,6 +51,7 @@ export async function reportsFor(
   return result.rows.map(r => r.report as SearchReport);
 }
 async function save(tx: PoolClient, ctx: Context, report: SearchReport) {
+  if (report.source === 'Google API') await saveArchive(tx, ctx.key, report, report.days);
   await tx.query(
     `INSERT INTO aeo_gsc_report(workspace_id,website_id,hostname,surface,report)
     VALUES($1,$2,$3,$4,$5) ON CONFLICT(workspace_id,website_id,hostname,surface)
@@ -80,6 +95,7 @@ export async function finishGoogle(request: Request, input: unknown) {
       [digest(state)],
     );
     if (!pending.rowCount) throw stale();
+    await tx.query('DELETE FROM aeo_gsc_schedule WHERE ' + filter, ctx.key);
     await tx.query(
       `INSERT INTO aeo_gsc_connection(workspace_id,website_id,hostname,editor_id,property,credential,revision) VALUES($1,$2,$3,$4,$5,$6,$7)
       ON CONFLICT(workspace_id,website_id,hostname) DO UPDATE SET editor_id=EXCLUDED.editor_id,property=EXCLUDED.property,credential=EXCLUDED.credential,revision=EXCLUDED.revision`,
@@ -99,6 +115,17 @@ export async function searchConsole(request: Request, id: string, input?: unknow
         )
       ).rows[0];
       return {
+        schedule:
+          (
+            await tx.query(
+              `SELECT authorized_at AS "authorizedAt", attempted_at AS "attemptedAt",successful_at AS "successfulAt",
+          CASE WHEN lease IS NOT NULL AND attempted_at < now()-interval '15 minutes' THEN 'interrupted'
+          WHEN lease IS NOT NULL THEN 'running' ELSE error_kind END AS status
+          FROM aeo_gsc_schedule WHERE ` + filter,
+              ctx.key,
+            )
+          ).rows[0] ?? null,
+        archive: await archivesFor({ workspaceId: ctx.key[0], id, domain: ctx.host }, tx),
         configured: google.configured(),
         property: row?.property ?? null,
         mine: row?.mine ?? false,
@@ -107,6 +134,7 @@ export async function searchConsole(request: Request, id: string, input?: unknow
     });
   const action = z
     .discriminatedUnion('action', [
+      z.object({ action: z.literal('schedule'), enabled: z.boolean() }).strict(),
       z.object({ action: z.literal('connect') }).strict(),
       z.object({ action: z.literal('disconnect') }).strict(),
       period.extend({ action: z.literal('sync') }),
@@ -118,6 +146,31 @@ export async function searchConsole(request: Request, id: string, input?: unknow
       }),
     ])
     .parse(input);
+  if (action.action === 'schedule')
+    return transaction(async tx => {
+      const ctx = await scoped(tx, request, id);
+      if (!action.enabled) {
+        await tx.query('DELETE FROM aeo_gsc_schedule WHERE ' + filter, ctx.key);
+        return { enabled: false };
+      }
+      if (!google.configured()) throw new AeoError(503, 'Connect Google first.');
+      const grant = (
+        await tx.query(
+          'SELECT editor_id FROM aeo_gsc_connection WHERE ' + filter + ' FOR UPDATE',
+          ctx.key,
+        )
+      ).rows[0];
+      if (!grant || grant.editor_id !== ctx.editor)
+        throw new AeoError(403, 'Only the connected editor can enable daily sync.');
+      const account = (
+        await tx.query('SELECT password_hash FROM aeo_session WHERE token_hash=$1', [ctx.session])
+      ).rows[0];
+      await tx.query(
+        `INSERT INTO aeo_gsc_schedule(workspace_id,website_id,hostname,session_id,password_hash) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+        [...ctx.key, randomUUID(), account.password_hash],
+      );
+      return { enabled: true };
+    });
   if (action.action === 'connect')
     return transaction(async tx => {
       const ctx = await scoped(tx, request, id);
@@ -135,6 +188,7 @@ export async function searchConsole(request: Request, id: string, input?: unknow
       const ctx = await scoped(tx, request, id);
       await tx.query('DELETE FROM aeo_gsc_pending WHERE ' + filter, ctx.key);
       await tx.query('DELETE FROM aeo_gsc_connection WHERE ' + filter, ctx.key);
+      await tx.query('DELETE FROM aeo_gsc_archive WHERE ' + filter, ctx.key);
       await tx.query('DELETE FROM aeo_gsc_report WHERE ' + filter, ctx.key);
       return { ok: true };
     });

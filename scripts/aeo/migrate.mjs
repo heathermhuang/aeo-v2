@@ -20,6 +20,8 @@ try {
     '007_agent_search.sql',
     '008_agent_access.sql',
     '009_search_console.sql',
+    '010_search_console_daily.sql',
+    '011_pilot_signup.sql',
   ]) {
     const sql = await readFile(new URL('../../db/aeo/' + name, import.meta.url), 'utf8'),
       checksum = createHash('sha256').update(sql).digest('hex');

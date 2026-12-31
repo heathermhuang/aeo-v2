@@ -9,7 +9,13 @@ canonical pages and explicit aliases for opaque indexed references, including
 references ending in `.md`. AEO stores excerpts as text and opens no source
 links during collection.
 
-## Enroll and pause
+## Public signup
+
+The homepage invitation links to the signup flow at https://aeo.io/#pilot. A team owner with a separate documentation site adds its exact hostname, opens Crawl access and confirms participation. The account must verify the TXT challenge before enrollment. Unverified applications use no seats. Admission is serialized for three concurrent places with a distinct user, workspace and hostname. The owner may withdraw and stop future collection. A waiting applicant can verify again when a seat is available. A previous withdrawal requires support review to rejoin.
+
+The pilot uses the existing AEO_AGENT_SEARCH_ENABLED switch. Pausing collection or disabling an enrollment never deletes its saved evidence. Exclude the AEO property, operator fixtures, related properties and applicants without verified control from customer validation. Identity and domain checks alone do not prove independent organizations or a real customer outcome. Confirm each participant before counting them toward the pilot target.
+
+## Operator setup and pause
 
 Use an isolated deployment and database for staging. The existing
 `staging.aeo.io` app origin also serves the production gateway. A pilot staging
@@ -18,7 +24,7 @@ Follow the existing qualified-image, backup and restore steps in the
 [deployment runbook](../../deploy/aeo/README.md).
 
 The app defaults to paused. Set `AEO_AGENT_SEARCH_ENABLED=true` in the isolated
-deployment and recreate its app container. An operator must insert an exact
+deployment and recreate its app container. For isolated operator fixtures, insert an exact
 workspace/site/hostname enrollment with `enabled=true` in
 `aeo_agent_search_enrollment`. Check the tuple against the active team, website
 and `aeo_site_settings` before enrollment. The Add website flow never enrolls a
