@@ -361,6 +361,10 @@ try {
     p.getByRole('button', { name: /^Traffic( & conversions)?$/ }).click();
   const gsc = (p: Page) => p.getByRole('region', { name: 'Google Search Console' });
   await traffic(page);
+  await expect(gsc(page).getByRole('link', { name: 'How AEO uses Google data' })).toHaveAttribute(
+    'href',
+    '/privacy#google',
+  );
   const connect = page.waitForRequest(req =>
     req.url().startsWith('https://accounts.google.com/o/oauth2/'),
   );

@@ -68,3 +68,22 @@ test('production HEAD and GET share public indexing headers while previews stay 
   const preview=await edge.fetch(new Request('https://aeo-v2-edge.synthetic.workers.dev/',{headers:{authorization:env.AEO_PREVIEW_AUTH}}),env);assert.match(preview.headers.get('x-robots-tag'),/noindex/);
  }finally{globalThis.fetch=original;}
 });
+
+test('public privacy policy is readable before sign-in and independent of request or workspace data', async () => {
+  for (const path of ['/privacy', '/privacy/']) {
+    const url = 'https://aeo.io' + path + '?code=private-input';
+    const response = await edge.fetch(new Request(url,{headers:{cookie:'private-cookie'}}),env);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /text\/html/);
+    assert.equal(response.headers.has('set-cookie'), false);
+    const html = await response.text();
+    for (const phrase of ['Privacy policy', 'Google Search Console', 'read-only', 'Disconnect and clear reports', 'support@aeo.io', 'Limited Use'])
+      assert.ok(html.includes(phrase));
+    assert.doesNotMatch(html, /private-input|private-cookie|<script|noindex/i);
+    const head = await edge.fetch(new Request(url,{method:'HEAD'}),env);
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), '');
+    assert.equal((await edge.fetch(new Request(url,{method:'POST'}),env)).status, 405);
+  }
+  assert.equal((await edge.fetch(new Request('https://aeo-v2-edge.synthetic.workers.dev/privacy'),env)).status,401);
+});

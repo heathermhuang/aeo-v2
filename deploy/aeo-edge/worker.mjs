@@ -3,6 +3,7 @@ var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
 // ../deploy/aeo-edge/worker.mjs
+import { privacyResponse } from "./privacy.mjs";
 import { timingSafeEqual } from "node:crypto";
 import { handleReadiness, readinessApplies, readinessFooter, readinessHead, readinessLinks } from "./readiness.mjs";
 import { agentAccessApplies, handleAgentAccess } from "./agent-access.mjs";
@@ -95,6 +96,8 @@ var worker_default = {
       if (preview && !equal(request.headers.get("authorization"), env.AEO_PREVIEW_AUTH)) return new Response("Private AEO qualification", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="AEO qualification"', "Cache-Control": "private, no-store" } });
       if (!["observe", "freeze", "production"].includes(env.AEO_EDGE_MODE)) return json({ error: "Release unavailable" }, 503);
       const path = url.pathname;
+      if (!preview && env.AEO_EDGE_MODE === "production" && (path === "/privacy" || path === "/privacy/"))
+        return privacyResponse(request);
       const readiness = env.AEO_AGENT_READINESS === "true" && env.AEO_EDGE_MODE === "production";
       if (path === "/api/aeo/agent-access" || path.startsWith("/api/aeo/agent-access/"))
         return json({ error: "Resource not found" }, 404);

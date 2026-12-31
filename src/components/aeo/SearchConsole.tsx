@@ -267,7 +267,10 @@ export default function SearchConsole({
       </div>
       <p>
         See clicks and impressions from Google’s AI features. A click can lead to a visit. Only your
-        website tracking can confirm visits and conversions.
+        website tracking can confirm visits and conversions.{' '}
+        <a href="/privacy#google" target="_blank" rel="noreferrer">
+          How AEO uses Google data
+        </a>
       </p>
       {error && (
         <p role="alert" className={s.error}>
@@ -280,8 +283,9 @@ export default function SearchConsole({
           {!readOnly && state.configured && !state.mine && (
             <div>
               <p>
-                Allow read-only access for {host}. This saves reports for your team and replaces any
-                existing connection for this site. Only you can refresh your connection.
+                Google allows read-only access to your verified sites. AEO matches {host} and saves
+                reports for your team to view and export. Connecting replaces this site’s previous
+                connection. Only you can refresh it.
               </p>
               <button className={s.primary} disabled={busy} onClick={() => act('connect')}>
                 Connect Google
