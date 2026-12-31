@@ -1,0 +1,16 @@
+# Google Search Console
+
+Open Traffic & conversions for the selected website. Connect Google as a team owner or manager. Allow read-only Search Console access and use Refresh from Google. Select Web text, Web multimodal or Discover and a 7 or 28 day window ending on a Pacific date. Repeating a refresh replaces that search type’s snapshot. The evidence export includes the latest saved report for each type. There is no unattended polling.
+
+AEO chooses an exact HTTPS root property first, then the exact domain property. The page filter restricts both to the declared HTTPS host. Parent domains, arbitrary subfolders and social profiles are outside this connector. Google may filter low-volume rows. The chart shows finalized days since May 18, 2026. Compare complete periods only. CTR uses total clicks divided by total impressions. The top 25 page rows are a separate breakdown. They do not establish total traffic, conversions, causality, prompt-level appearance, ranking or impression share.
+
+For manual import, export an English generative AI daily chart in Search Console and unzip it. Select the matching website, search type, period and end date. Upload the CSV with Date (YYYY-MM-DD), Clicks and Impressions. CTR is optional and recomputed. Use integer counts, one row per day, up to the selected window and the previous window. The editor confirms the source. The report retains the upload label and has no page breakdown.
+
+## Host configuration
+
+1. Enable the Google Search Console API in AEO's dedicated Google Cloud project. Configure the OAuth consent screen and a Web application client. Register exactly `https://aeo.io/api/aeo/search-console/callback`. Request only `https://www.googleapis.com/auth/webmasters.readonly`. Qualify with approved test users before wider OAuth publication.
+2. Store `AEO_GSC_CLIENT_ID` and `AEO_GSC_CLIENT_SECRET` in the protected origin environment alongside the existing application key. Use both production Compose files and recreate only the app. Empty credentials keep the manual import available. Never put OAuth values in browser configuration, logs, source control, reports or release records.
+3. Apply additive migration 009 with the application. The one-time PKCE exchange checks the current session and membership. The refresh credential is encrypted and bound to the editor membership, team, site, hostname and property. Removing the editor membership drops its connection. Changing APP_SECRET requires reconnecting. Other team members can read the saved reports. Editors can replace the connection or clear all Search Console reports for a site. Disconnect deletes local grants and reports. Revoke the app separately at [Google Account](https://myaccount.google.com/connections) to end Google-side authorization.
+4. Confirm consent, property selection, refresh and export against a consenting owner's Google report using the same dates, host filter and type. A test fixture does not qualify live data. For rollback restore the prior Compose and app image, retaining additive migrations.
+
+[Google Search Analytics query reference](https://developers.google.com/webmaster-tools/v1/searchanalytics/query) · [Search Console API release](https://developers.google.com/search/blog/2026/12/search-console-api-ai-platforms)

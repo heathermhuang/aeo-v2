@@ -62,3 +62,43 @@ https.request = function (url, options, callback) {
   return req;
 };
 syncBuiltinESMExports();
+
+// Only the isolated server process sees this Google transport.
+const fetchOriginal = global.fetch;
+global.fetch = async (input, init) => {
+  const req = new Request(input, init);
+  const url = new URL(req.url);
+  if (url.hostname === 'oauth2.googleapis.com') {
+    const form = new URLSearchParams(await req.text());
+    assert.equal(form.get('client_id'), 'fixture-google');
+    if (form.get('grant_type') === 'authorization_code') {
+      assert.equal(form.get('code'), 'only-browser-test');
+      assert.ok(form.get('code_verifier'));
+      return Response.json({ access_token: 'fixture-access', refresh_token: 'private-test-value' });
+    }
+    assert.equal(form.get('refresh_token'), 'private-test-value');
+    return Response.json({ access_token: 'fixture-access' });
+  }
+  if (url.hostname === 'www.googleapis.com') {
+    assert.equal(req.headers.get('authorization'), 'Bearer fixture-access');
+    if (req.method === 'GET')
+      return Response.json({
+        siteEntry: [{ siteUrl: 'https://' + host + '/', permissionLevel: 'siteOwner' }],
+      });
+    const query = await req.json();
+    assert.equal(query.scope, 'generativeAi');
+    if (query.type === 'discover') return Response.json({ responseAggregationType: 'byPage' });
+    const rows = [];
+    if (query.dimensions[0] === 'date') {
+      for (let d = Date.parse(query.startDate); d <= Date.parse(query.endDate); d += 86400000)
+        rows.push({ keys: [new Date(d).toISOString().slice(0, 10)], clicks: 2, impressions: 40 });
+    } else
+      rows.push({
+        keys: ['https://' + host + '/docs/guide?private=hidden'],
+        clicks: 8,
+        impressions: 97,
+      });
+    return Response.json({ rows });
+  }
+  return fetchOriginal(input, init);
+};
